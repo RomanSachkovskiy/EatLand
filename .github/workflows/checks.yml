@@ -60,28 +60,55 @@ jobs:
       - run: scripts/ci/android-tools.sh
       - run: scripts/ci/versions.sh
       - run: scripts/generate-sdks
-      - run: scripts/check-sdk-builds
-      - name: Verify Flutter clients
+      - name: Verify the generated SDKs
+        id: sdk
+        run: scripts/check-sdk-builds
+      - name: Resolve locked Flutter dependencies
+        id: flutter_pub
         working-directory: apps/eatland
         run: |
           flutter pub get --enforce-lockfile
-          dart format --output=none --set-exit-if-changed lib test
-          flutter analyze
-          flutter test
           flutter pub deps --json > "$RUNNER_TEMP/flutter-dependencies.json"
           python3 ../../scripts/check_dependency_graph.py "$RUNNER_TEMP/flutter-dependencies.json"
-          flutter build web --no-web-resources-cdn
-          flutter build apk --debug
+      - name: Verify Flutter formatting
+        working-directory: apps/eatland
+        run: |
+          if ! dart format --output=none --set-exit-if-changed lib test; then
+            dart format --output=show lib test
+            exit 1
+          fi
+      - name: Analyze Flutter
+        if: ${{ !cancelled() && steps.flutter_pub.outcome == 'success' }}
+        working-directory: apps/eatland
+        run: flutter analyze
+      - name: Test Flutter
+        if: ${{ !cancelled() && steps.flutter_pub.outcome == 'success' }}
+        working-directory: apps/eatland
+        run: flutter test
+      - name: Build Flutter Web
+        id: flutter_web
+        if: ${{ !cancelled() && steps.flutter_pub.outcome == 'success' }}
+        working-directory: apps/eatland
+        run: flutter build web --no-web-resources-cdn
       - name: Smoke-test the static Web build
+        if: ${{ !cancelled() && steps.flutter_web.outcome == 'success' }}
         env:
           EATLAND_CHROMIUM: google-chrome
         run: node scripts/web-smoke.mjs
+      - name: Build Android debug APK
+        id: flutter_android
+        if: ${{ !cancelled() && steps.flutter_pub.outcome == 'success' }}
+        working-directory: apps/eatland
+        run: flutter build apk --debug
       - name: Verify Telegram shell and build
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
         working-directory: apps/telegram
         run: |
           ./gradlew --no-daemon --dependency-verification strict check build
           ./gradlew --no-daemon --dependency-verification strict run --args=--check
       - name: Check resolved dependency boundaries and advisories
+        if: ${{ !cancelled() && steps.flutter_android.outcome == 'success' }}
         run: scripts/ci/strict-audit.sh
       - name: Record Android runtime scope
+        if: ${{ !cancelled() && steps.flutter_android.outcome == 'success' }}
         run: echo 'The debug APK was built. Android on-device runtime smoke was not run.'

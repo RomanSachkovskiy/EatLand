@@ -16,3 +16,11 @@ for the exact approved contract. It imports the serializer and the three
 success models used in the Dart API. The generator still produces and
 exports Problem Details. The contract, locks and analyzer settings are
 preserved. The corrected generation and analysis require a new strict CI run.
+
+Run `49535541194` checked signed commit `9ecb95dd0d8e37656840aa5428156c81c8e41c74`.
+The first client attempt stopped on HTTP 429 while installing tools. Attempt 2
+finished provisioning and both SDK generations. Dart analysis then found that
+the template omitted the generated helper for the UUID path parameter.
+The amended candidate restores that helper import. Independent client checks
+now report their own results after their prerequisites pass, while a failed
+format, analysis, test, build or audit still fails the job.

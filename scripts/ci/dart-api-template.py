@@ -12,10 +12,12 @@ def main():
         template = jar.read("dart/libraries/dio/api.mustache").decode("utf-8")
     # These three read-only success types are the only models used by DefaultApi.
     # Problem remains generated and exported for callers to decode error bodies.
+    # The UUID path parameter also uses the generated API encoding helper.
     for original, replacement in (
         ("{{#includeLibraryTemplate}}api/imports{{/includeLibraryTemplate}}",
          "import 'package:built_value/serializer.dart';"),
         ("{{#imports}}import '{{.}}';\n{{/imports}}",
+         "import 'package:eatland_sdk/src/api_util.dart';\n"
          "import 'package:eatland_sdk/src/model/auth_providers.dart';\n"
          "import 'package:eatland_sdk/src/model/current_account.dart';\n"
          "import 'package:eatland_sdk/src/model/planning_job_status.dart';"),
