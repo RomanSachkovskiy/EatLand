@@ -1,0 +1,28 @@
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
+gradle.projectsEvaluated {
+    rootProject.tasks.register("eatlandResolvedDependencies") {
+        doLast {
+            def output = System.getenv("EATLAND_GRAPH_OUTPUT")
+            if (!output) throw new GradleException("Missing EATLAND_GRAPH_OUTPUT")
+            def names = ["debugRuntimeClasspath", "debugCompileClasspath",
+                         "runtimeClasspath", "compileClasspath", "testRuntimeClasspath"] as Set
+            def components = [] as Set
+            rootProject.allprojects.each { project ->
+                project.configurations.findAll { it.canBeResolved && names.contains(it.name) }.each { configuration ->
+                    // Resolve artifacts before recording the graph so locking and verification run.
+                    configuration.resolve()
+                    configuration.incoming.resolutionResult.allComponents.each { component ->
+                        def id = component.id
+                        if (id instanceof ModuleComponentIdentifier) {
+                            components.add([ecosystem: "Maven", name: "${id.group}:${id.module}", version: id.version])
+                        }
+                    }
+                }
+            }
+            if (components.empty) throw new GradleException("Empty client dependency graph")
+            new File(output).text = JsonOutput.toJson(components.sort { it.name + ":" + it.version }) + "\n"
+        }
+    }
+}

@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+if [ "${EATLAND_SIGNING_BUNDLE_V1+x}${MOON_SIGNING_BUNDLE_V1+x}" != '' ]; then
+  printf '%s\n' 'Check SDKs on a runner without signing bundle bindings.' >&2
+  exit 1
+fi
+cd "$(dirname "$0")/.."
+root=$PWD
+(
+  cd packages/sdk-dart
+  cp "$root/scripts/locks/sdk-dart.pubspec.lock" pubspec.lock
+  dart pub get --enforce-lockfile
+  dart run build_runner build
+  dart analyze
+)
+(
+  cd apps/telegram
+  ./gradlew --no-daemon --dependency-verification strict :sdk:check
+)

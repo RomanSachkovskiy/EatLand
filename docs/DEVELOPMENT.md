@@ -1,0 +1,66 @@
+# Development
+
+All tool installation, SDK generation, heavy tests, builds and dependency audits
+run on standard GitHub-hosted Ubuntu 24.04 runners. The signing task runs
+trusted local checks and the independently reviewed signing helper.
+
+| Tool | Pin |
+| --- | --- |
+| Flutter / embedded Dart | 3.50.3 / 3.14.3 stable |
+| Temurin | 21.0.13.1+2 |
+| Kotlin | 2.4.21 |
+| Gradle Wrapper | 8.14.4 |
+| AGP | 8.13.2 |
+| Android platform | android-36, revision 2 |
+| Android Build Tools | 36.0.0 |
+| Android command-line tools | 19.0 |
+| OpenAPI Generator | 7.28.0 |
+
+The Gradle Wrapper JAR and Gradle ZIP, Temurin and the generator have
+SHA-256 pins. Flutter's pinned source maps to stable Dart 3.14.3. The runner
+checks the reviewed SHA-256 against the official Flutter release record and
+archive. Android ZIP names and published checksums come from Google's SDK
+repository. Strict CI also verifies the separately reviewed SHA-256 for each
+Android ZIP. Hosted adb is used for discovery only.
+
+## Initial dependency resolution
+
+1. After the separately approved signed root push, open **Actions → EatLand
+   dependency bootstrap → Run workflow** on `main` and select `inspect`.
+   Confirm the actual run SHA and review the Flutter release record and its
+   SHA-256 against the official archive metadata.
+2. Run `resolve` on the same signed commit with that SHA-256. It generates both
+   SDKs and performs the Android and JVM Gradle resolutions with
+   `--write-locks --write-verification-metadata sha256`, and the two Dart pub
+   resolutions. It uploads lockfiles, verification metadata, provenance and
+   Android ZIP SHA-256 values. The dependency bootstrap has a separate status.
+3. Before including files in a signed commit, review the run ID, attempt and
+   commit SHA, exact artifact paths, the SHA-256 list and the resolved origins
+   and checksums. Run `sha256sum --check SHA256SUMS` at the artifact root.
+   Review the hashes recorded by Gradle against trusted upstream artifacts or
+   documented upstream checksums. Check the Dart locks use the official pub
+   repository and the approved local SDK path. Keep the two separate pub locks.
+4. Set the public repository variables in **Settings → Secrets and variables →
+   Actions → Variables** with the owner's authorization. `EATLAND_SIGNING_PUBKEY`
+   contains the approved public SSH key and is needed before the first push.
+   `EATLAND_FLUTTER_ARCHIVE_SHA256` contains the reviewed Flutter SHA-256.
+   `EATLAND_ANDROID_ARCHIVE_SHA256` contains three reviewed lines in
+   `sha256  filename` form, as recorded in the bootstrap report.
+5. Present the reviewed lockfiles and verification XML in a separate signed
+   commit. On publication, verify the strict workflow against that exact SHA.
+
+## Strict checks
+
+The main workflow fails on missing locks and performs fresh dependency and
+tool verification. On a successful run it builds and checks Flutter Android,
+Flutter Web and Telegram, reruns the SDK generation for determinism and runs
+the adapter tests. The browser smoke uses loopback with two viewports. Android
+debug APK and actual runtime launch are separate checks. Treat all Web output as
+public. The workflow retains no runnable binaries.
+
+The dependency audit uses OSV for the resolved Maven client/SDK graph and pub
+versions, including the Dart SDK build profile. Record the source, date and
+result in evidence. A failed query is incomplete, and an advisory match fails
+the audit. Review resolved third-party licences and notices before acceptance.
+Gradle Wrapper files include their upstream notices. The EatLand source
+licence awaits a decision from the owner.

@@ -1,0 +1,40 @@
+# EatLand
+
+This public repository owns the Android and Web Flutter shell, Telegram JVM
+process, approved public API projection and client SDKs. The server owns
+authorization, entitlements, catalogue, planning, optimization and persistence.
+Clients use the public API and have no direct database access.
+
+## Context and checks
+
+- Start with the actual remote, refs, HEAD and `git status`. Read
+  `docs/HANDOFF.md`, then open only the documents relevant to the task.
+- Keep changes small and preserve staged, unstaged and untracked work. If the
+  session is stale, compare the actual remote base and stop on divergent history.
+- Run the applicable checks from README. Use synthetic values and temporary
+  repositories for negative tests. Record results against the tested inputs.
+- Import the exact separately approved public transfer per `docs/API_IMPORT.md`.
+  Keep private docs, server code, schemas, identifiers, audits, keys and real
+  data outside this repository.
+
+## Git and Personal Signing v2
+
+- Use the existing EatLand `cloud-personal` configuration. Never use the Moon
+  Platform key. The only approved identity is
+  `RomanSachkovskiy <84938597+RomanSachkovskiy@users.noreply.github.com>`.
+- The approved Ed25519 fingerprint is
+  `SHA256:cDSJZR6J8LqV4vY0os1NxYXxaC8BMnF25fuxN+cS9JQ`.
+- Use the reviewed Git helper installed outside the checkout. Verify the base
+  against remote main and the staged tree against the owner-approved TREE.
+  Submit BASE, TREE, title and check results for separate commit approval.
+- For an empty history, require an empty remote, no local commits and BASE=ROOT.
+  Verify the signed root has no parent. Subsequent commits must have one parent
+  equal to BASE. Report the verified TIP and wait for separate push approval.
+- Push only the approved TIP to EatLand main after verifying remote BASE again.
+  Commit and push are explicit actions. Force push, automatic publication,
+  destructive resets and unauthorized history operations are forbidden.
+- Normal trusted commands run with `env -u EATLAND_SIGNING_BUNDLE_V1`. Tool
+  installation, SDK generation, builds, dependency audits and untrusted PR
+  checks run on GitHub-hosted runners without signing bindings.
+  The bundle remains accessible to processes with access to the original
+  environment or memory. Keep it out of arguments, logs, artifacts and CI.

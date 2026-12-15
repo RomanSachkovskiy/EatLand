@@ -1,0 +1,225 @@
+{
+  "components": {
+    "responses": {
+      "Problem": {
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "Problem Details response"
+      }
+    },
+    "schemas": {
+      "AuthProvider": {
+        "properties": {
+          "availability": {
+            "description": "An availability code. Unknown codes do not permit sign-in.",
+            "example": "DISABLED",
+            "type": "string"
+          },
+          "provider": {
+            "description": "An identity provider code. Clients must tolerate new codes.",
+            "example": "EMAIL",
+            "type": "string"
+          },
+          "unavailableReason": {
+            "description": "Reason code when the provider is unavailable.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "availability"
+        ],
+        "type": "object"
+      },
+      "AuthProviders": {
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/AuthProvider"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "providers"
+        ],
+        "type": "object"
+      },
+      "CurrentAccount": {
+        "properties": {
+          "accountId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId"
+        ],
+        "type": "object"
+      },
+      "PlanningJobStatus": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "description": "QUEUED, RUNNING, SUCCEEDED, FAILED or CANCELLED. Future codes are possible.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "Problem": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "currentVersion": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "code",
+          "requestId"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "moonSession": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Moon Platform API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/api/v1/auth/providers": {
+      "get": {
+        "operationId": "listAuthProviders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthProviders"
+                }
+              }
+            },
+            "description": "Provider availability"
+          }
+        },
+        "summary": "Read the availability of Moon Account sign-in methods"
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "readCurrentAccount",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentAccount"
+                }
+              }
+            },
+            "description": "Current Moon Account"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "moonSession": []
+          }
+        ]
+      }
+    },
+    "/api/v1/products/eatland/planning-jobs/{id}": {
+      "get": {
+        "operationId": "readPlanningJobStatus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanningJobStatus"
+                }
+              }
+            },
+            "description": "Current resource",
+            "headers": {
+              "ETag": {
+                "description": "Strong resource revision",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "moonSession": []
+          }
+        ]
+      }
+    }
+  }
+}

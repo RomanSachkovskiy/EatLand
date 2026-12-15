@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+if [ "${EATLAND_SIGNING_BUNDLE_V1+x}${MOON_SIGNING_BUNDLE_V1+x}" != '' ]; then
+  printf '%s\n' 'Generate SDKs on a runner without signing bundle bindings.' >&2
+  exit 1
+fi
+cd "$(dirname "$0")/.."
+jar=${EATLAND_GENERATOR_JAR:?Set EATLAND_GENERATOR_JAR to the verified generator JAR}
+digest=5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00
+actual=$(sha256sum "$jar")
+[ "${actual%% *}" = "$digest" ] || { printf '%s\n' 'OpenAPI Generator digest mismatch' >&2; exit 1; }
+python3 scripts/check_contract.py contracts/1.0.0
+java -jar "$jar" validate -i contracts/1.0.0/openapi.json
+mkdir -p packages
+temporary=$(mktemp -d packages/.generated.XXXXXXXX)
+trap 'rm -rf -- "$temporary"' EXIT HUP INT TERM
+generate() {
+  output=$1
+  java -jar "$jar" generate -i contracts/1.0.0/openapi.json -g dart-dio \
+    -o "$output/sdk-dart" --additional-properties=pubName=eatland_sdk,clientName=EatLandSdk,pubPublishTo=none,hideGenerationTimestamp=true
+  java -jar "$jar" generate -i contracts/1.0.0/openapi.json -g kotlin --library jvm-okhttp4 \
+    -o "$output/sdk-kotlin" --additional-properties=packageName=eatland.sdk,sourceFolder=src/main/kotlin,serializationLibrary=moshi,omitGradleWrapper=true,hideGenerationTimestamp=true
+}
+generate "$temporary/first"
+generate "$temporary/second"
+diff -qr "$temporary/first" "$temporary/second"
+for sdk in sdk-dart sdk-kotlin; do
+  [ ! -e "packages/$sdk" ] && [ ! -L "packages/$sdk" ] ||
+    { printf '%s\n' 'Use a clean generated output directory' >&2; exit 1; }
+done
+mv "$temporary/first/sdk-dart" "$temporary/first/sdk-kotlin" packages/

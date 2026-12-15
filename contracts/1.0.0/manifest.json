@@ -1,0 +1,13 @@
+{
+  "contractVersion": "1.0.0",
+  "generator": {
+    "version": "7.28.0",
+    "sha256": "5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00"
+  },
+  "files": {
+    "openapi.json": "8939c446e7f242fa866eb316cd5212970f828cc387b765c0eec4f95ee0e51327",
+    "README.md": "0b647de3f6d85beb4647b5f291e2f8bbed3cc9e82678ecfd8fbe8cc6828578bc",
+    "auth-providers.json": "fc9b56075ffc692703d01cf1980e969e932f4fc6c230b5dcdef1481cdf482649",
+    "planning-job.json": "7ce23dba33e1a173cd98af9f8780eb37e66dadfa8f4134baef640167eb48ea1a"
+  }
+}

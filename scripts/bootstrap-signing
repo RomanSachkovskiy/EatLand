@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+unset EATLAND_SIGNING_BUNDLE_V1
+[ "$#" = 1 ] || { printf '%s\n' 'Usage: bootstrap-signing REVIEWED_SHA256' >&2; exit 2; }
+source_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+destination="$HOME/.local/share/eatland-git"
+umask 077
+mkdir -p "$destination"
+temporary=$(mktemp "$destination/.git-eatland.XXXXXXXX")
+trap 'rm -f -- "$temporary"' EXIT HUP INT TERM
+install -m 700 -- "$source_dir/git-eatland" "$temporary"
+actual=$(sha256sum "$temporary")
+[ "${actual%% *}" = "$1" ] || { printf '%s\n' 'Reviewed digest mismatch' >&2; exit 1; }
+mv -f -- "$temporary" "$destination/git-eatland"

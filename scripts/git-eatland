@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""EatLand's installed Git helper. Run the reviewed copy outside the checkout."""
+
+import argparse
+import base64
+import binascii
+import os
+from pathlib import Path
+import re
+import resource
+import signal
+import subprocess
+import sys
+import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+BUNDLE = "EATLAND_SIGNING_BUNDLE_V1"
+ROOT = "ROOT"
+MAIN = "refs/heads/main"
+OID = re.compile(r"[0-9a-f]{40}")
+IDENT = "RomanSachkovskiy <84938597+RomanSachkovskiy@users.noreply.github.com>"
+FINGERPRINT = "SHA256:cDSJZR6J8LqV4vY0os1NxYXxaC8BMnF25fuxN+cS9JQ"
+
+
+@dataclass(frozen=True)
+class Trust:
+    remote: str = "https://github.com/RomanSachkovskiy/EatLand.git"
+    identity: str = IDENT
+    fingerprint: str = FINGERPRINT
+
+
+class Rejected(Exception):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise Rejected(reason)
+
+
+def run(*args, env=None, data=None, pass_fds=(), check=True):
+    child = dict(os.environ if env is None else env)
+    child["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+    for name in list(child):
+        if name == BUNDLE:
+            del child[name]
+    result = subprocess.run(
+        args, input=data, capture_output=True, env=child, pass_fds=pass_fds,
+        timeout=120,
+    )
+    if check and result.returncode:
+        # Child stderr may contain sensitive input or a credential-bearing URL.
+        raise Rejected(f"{Path(args[0]).name} {args[1]} exited {result.returncode}")
+    return result
+
+
+def git(*args, **kwargs):
+    env = dict(os.environ)
+    for name in list(env):
+        if name.startswith("GIT_"):
+            del env[name]
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env.update(kwargs.pop("git_env", {}))
+    return run("git", "--no-replace-objects", "-c", "core.fsmonitor=false",
+               "-c", "protocol.ext.allow=never", *args, env=env, **kwargs)
+
+
+def output(result):
+    return result.stdout.decode("utf-8").strip()
+
+
+def local_head():
+    result = git("rev-parse", "--verify", "HEAD", check=False)
+    if result.returncode == 0:
+        oid = output(result)
+        require(OID.fullmatch(oid), "unsupported HEAD object id")
+        return oid
+    require(result.returncode == 128, "cannot resolve HEAD")
+    require(not output(git("for-each-ref", "--count=1")), "unborn HEAD with existing refs")
+    objects = git("cat-file", "--batch-all-objects", "--batch-check=%(objecttype)")
+    require(b"commit" not in objects.stdout.splitlines(), "unborn HEAD with prior commits")
+    return ROOT
+
+
+def remote_base(trust, *, root=False):
+    ref = git("ls-remote", "--refs", "origin", *([] if root else [MAIN]))
+    lines = output(ref).splitlines()
+    if not lines:
+        return ROOT
+    require(not root, "root commit requires an empty remote")
+    require(len(lines) == 1, "unexpected remote refs")
+    oid, _, name = lines[0].partition("\t")
+    require(OID.fullmatch(oid) and name == MAIN, "invalid remote main")
+    return oid
+
+
+def repository(trust):
+    require(output(git("rev-parse", "--is-inside-work-tree")) == "true", "worktree required")
+    require(output(git("rev-parse", "--show-object-format")) == "sha1", "SHA-1 Git repository required")
+    for args in (("get-url", "--all"), ("get-url", "--all", "--push")):
+        require(output(git("remote", *args, "origin")) == trust.remote, "origin URL mismatch")
+    for key in ("remote.origin.mirror", "remote.origin.receivepack", "remote.origin.uploadpack"):
+        require(git("config", "--get", key, check=False).returncode == 1,
+                f"unexpected configuration: {key}")
+
+
+def identity(trust):
+    for role in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        ident = output(git("var", role)).rsplit(" ", 2)[0]
+        require(ident == trust.identity, f"{role} mismatch")
+        suffix = "AUTHOR" if role == "GIT_AUTHOR_IDENT" else "COMMITTER"
+        name, email = trust.identity[:-1].rsplit(" <", 1)
+        require(os.environ.get(f"GIT_{suffix}_NAME", name) == name and
+                os.environ.get(f"GIT_{suffix}_EMAIL", email) == email,
+                f"{role} override mismatch")
+
+
+def decode_bundle(value):
+    require(value and len(value) < 65536, "missing or oversized signing bundle")
+    parts = value.split(".")
+    require(len(parts) == 2 and all(parts), "signing bundle requires two components")
+    try:
+        key, password = (base64.b64decode(part, validate=True) for part in parts)
+    except (ValueError, binascii.Error):
+        raise Rejected("invalid signing bundle encoding") from None
+    require([base64.b64encode(item).decode() for item in (key, password)] == parts,
+            "noncanonical signing bundle encoding")
+    begin = b"-----BEGIN " + b"OPENSSH PRIVATE KEY-----"
+    end = b"-----END OPENSSH PRIVATE KEY-----"
+    lines = key.strip().splitlines()
+    require(len(lines) > 2 and lines[0] == begin and lines[-1] == end,
+            "invalid OpenSSH key envelope")
+    try:
+        raw = base64.b64decode(b"".join(lines[1:-1]), validate=True)
+    except ValueError:
+        raise Rejected("invalid OpenSSH key encoding") from None
+    magic = b"openssh-key-v1\0"
+    require(raw.startswith(magic), "invalid OpenSSH key header")
+    size = int.from_bytes(raw[len(magic):len(magic) + 4], "big")
+    cipher = raw[len(magic) + 4:len(magic) + 4 + size]
+    require(len(cipher) == size and cipher not in (b"", b"none"), "encrypted OpenSSH key required")
+    require(password and len(password) <= 1024 and not any(c in password for c in b"\0\r\n"),
+            "invalid signing passphrase format")
+    return key.rstrip(b"\n") + b"\n", password
+
+
+def public_key(trust, work):
+    require(os.environ.get("EATLAND_SIGNING_MODE") == "cloud-personal", "signing mode mismatch")
+    require(os.environ.get("EATLAND_SIGNING_FINGERPRINT") == trust.fingerprint,
+            "configured fingerprint mismatch")
+    parts = os.environ.get("EATLAND_SIGNING_PUBKEY", "").split()
+    require(len(parts) >= 2 and parts[0] == "ssh-ed25519" and
+            re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", parts[1]), "invalid configured public key")
+    key = " ".join(parts[:2])
+    path = work / "identity.pub"
+    path.write_text(key + "\n")
+    actual = output(run("ssh-keygen", "-E", "sha256", "-lf", str(path))).split()
+    require(actual[1] == trust.fingerprint and actual[-1] == "(ED25519)",
+            "public key fingerprint mismatch")
+    allowed = work / "allowed_signers"
+    allowed.write_text(trust.identity.rsplit("<", 1)[1][:-1] + ' namespaces="git" ' + key + "\n")
+    return key, path, allowed
+
+
+@contextmanager
+def signing_agent(work, public, bundle):
+    key, password = decode_bundle(bundle)
+    sock = str(work / "agent")
+    agent = subprocess.Popen(
+        ["ssh-agent", "-D", "-a", sock, "-t", "120"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={k: v for k, v in os.environ.items() if k != BUNDLE},
+    )
+    try:
+        import time
+
+        deadline = time.monotonic() + 5
+        while not Path(sock).is_socket() and agent.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        require(Path(sock).is_socket(), "temporary SSH agent failed to start")
+        ask = work / "askpass"
+        ask.write_text("#!/bin/sh\nexec /bin/cat <&\"$EATLAND_ASKPASS_FD\"\n")
+        ask.chmod(0o700)
+        read_fd, write_fd = os.pipe()
+        try:
+            with os.fdopen(write_fd, "wb") as channel:
+                channel.write(password + b"\n")
+            env = dict(os.environ, SSH_AUTH_SOCK=sock, SSH_ASKPASS=str(ask),
+                       SSH_ASKPASS_REQUIRE="force", EATLAND_ASKPASS_FD=str(read_fd))
+            run("ssh-add", "-", data=key, env=env, pass_fds=(read_fd,))
+        finally:
+            os.close(read_fd)
+        listing = output(run("ssh-add", "-L", env={"SSH_AUTH_SOCK": sock})).splitlines()
+        require(len(listing) == 1 and " ".join(listing[0].split()[:2]) == public,
+                "bundle key differs from the approved public key")
+        yield sock
+    finally:
+        if agent.poll() is None:
+            agent.terminate()
+            try:
+                agent.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                agent.kill()
+                agent.wait()
+
+
+def signing_config(allowed):
+    return ("-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
+            "-c", f"gpg.ssh.allowedSignersFile={allowed}",
+            "-c", "gpg.ssh.revocationFile=/dev/null")
+
+
+def verify(trust, allowed, base, tree, tip, title):
+    require(OID.fullmatch(tip), "invalid TIP")
+    result = git(*signing_config(allowed), "verify-commit", tip, check=False)
+    require(result.returncode == 0, "verify-commit rejected the SSH signature")
+    obj = git("cat-file", "commit", tip).stdout
+    header, separator, body = obj.partition(b"\n\n")
+    fields = header.decode().splitlines()
+    parents = [line[7:] for line in fields if line.startswith("parent ")]
+    require(parents == ([] if base == ROOT else [base]), "commit parent mismatch")
+    require(fields[0] == f"tree {tree}", "commit TREE mismatch")
+    for role in ("author", "committer"):
+        values = [line[len(role) + 1:].rsplit(" ", 2)[0] for line in fields
+                  if line.startswith(role + " ")]
+        require(values == [trust.identity], f"signed commit {role} mismatch")
+    require(separator and body == (title + "\n").encode(), "commit title mismatch")
+
+
+def index_tree():
+    git("diff", "--cached", "--check")
+    return output(git("write-tree"))
+
+
+def push_hook(work):
+    hook = work / "pre-push"
+    hook.write_text("""#!/bin/sh
+set -eu
+[ "$#" = 2 ] && [ "$1" = origin ] && [ "$2" = "$EATLAND_PUSH_URL" ] || exit 1
+IFS=' ' read -r local_ref local_oid remote_ref remote_oid || exit 1
+[ "$local_oid" = "$EATLAND_PUSH_TIP" ] &&
+[ "$remote_ref" = refs/heads/main ] &&
+[ "$remote_oid" = "$EATLAND_PUSH_BASE" ] || exit 1
+if IFS= read -r extra; then exit 1; fi
+""")
+    hook.chmod(0o700)
+
+
+def execute(args, trust, work, bundle):
+    repository(trust)
+    if args.action == "init":
+        name, email = trust.identity[:-1].rsplit(" <", 1)
+        for key, value in (("user.name", name), ("user.email", email)):
+            existing = git("config", "--local", "--get-all", key, check=False)
+            require(existing.returncode == 1 or output(existing) == value,
+                    f"conflicting local {key}")
+        git("config", "--local", "user.name", name)
+        git("config", "--local", "user.email", email)
+        identity(trust)
+        return
+    identity(trust)
+    if args.action == "base":
+        head = local_head()
+        base = remote_base(trust, root=head == ROOT)
+        require(head == base, "HEAD differs from remote BASE")
+        print(f"BASE={base}")
+        return
+    public, pubfile, allowed = public_key(trust, work)
+    if args.action == "check":
+        with signing_agent(work, public, bundle) as sock:
+            message = b"EatLand Personal Signing v2 verification\n"
+            signed = run("ssh-keygen", "-Y", "sign", "-f", str(pubfile),
+                         "-n", "git", data=message, env={"SSH_AUTH_SOCK": sock})
+            sig = work / "message.sig"
+            sig.write_bytes(signed.stdout)
+            run("ssh-keygen", "-Y", "verify", "-f", str(allowed), "-I",
+                trust.identity.rsplit("<", 1)[1][:-1], "-n", "git", "-s", str(sig), data=message)
+        print(f"SSH message signature verified: {trust.fingerprint}")
+        return
+    base, tree, title = args.base, args.tree, args.title
+    require(base == ROOT or OID.fullmatch(base), "invalid BASE")
+    require(OID.fullmatch(tree), "invalid TREE")
+    require(title.strip() == title and title.isascii() and title.isprintable()
+            and 0 < len(title) <= 72, "invalid commit title")
+    if args.action == "commit":
+        ref = output(git("symbolic-ref", "HEAD"))
+        require(ref.startswith("refs/heads/"), "local branch required")
+        require(local_head() == base and remote_base(trust, root=base == ROOT) == base,
+                "BASE changed or an unpublished TIP exists")
+        require(index_tree() == tree, "staged TREE changed")
+        parent = () if base == ROOT else ("-p", base)
+        with signing_agent(work, public, bundle) as sock:
+            tip = output(git(*signing_config(allowed), "-c", f"user.signingKey={pubfile}",
+                             "commit-tree", "-S", tree, *parent, data=(title + "\n").encode(),
+                             git_env={"SSH_AUTH_SOCK": sock}))
+        verify(trust, allowed, base, tree, tip, title)
+        require(output(git("symbolic-ref", "HEAD")) == ref and index_tree() == tree,
+                "branch or staged TREE changed during signing")
+        git("update-ref", ref, tip, "0" * 40 if base == ROOT else base)
+    else:
+        tip = args.tip
+        require(local_head() == tip, "HEAD differs from approved TIP")
+        verify(trust, allowed, base, tree, tip, title)
+        require(remote_base(trust, root=base == ROOT) == base, "remote BASE changed")
+        push_hook(work)
+        git("-c", f"core.hooksPath={work}", "-c", "push.followTags=false",
+            "-c", "push.recurseSubmodules=no", "push", "--porcelain", "origin", f"{tip}:{MAIN}",
+            git_env={"EATLAND_PUSH_TIP": tip, "EATLAND_PUSH_BASE": "0" * 40 if base == ROOT else base,
+                     "EATLAND_PUSH_URL": trust.remote})
+        require(remote_base(trust) == tip, "published TIP could not be confirmed")
+    print(f"BASE={base}\nTREE={tree}\nTIP={tip}\nSSH verified: {trust.fingerprint}")
+
+
+def main():
+    os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action in ("init", "base", "check", "commit", "push"):
+        sub = commands.add_parser(action)
+        if action in ("commit", "push"):
+            for name in ("base", "tree", "title"):
+                sub.add_argument("--" + name, required=True)
+        if action == "push":
+            sub.add_argument("--tip", required=True)
+    args = parser.parse_args()
+    bundle = os.environ.pop(BUNDLE, None) if args.action in ("check", "commit") else None
+    os.environ.pop(BUNDLE, None)
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+    def stop(number, frame):
+        raise Rejected(f"interrupted by signal {number}")
+
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(number, stop)
+    try:
+        with tempfile.TemporaryDirectory(prefix="eatland-", dir="/tmp") as tmp:
+            execute(args, Trust(), Path(tmp), bundle)
+    except (Rejected, OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"git eatland: {error if isinstance(error, Rejected) else type(error).__name__}",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

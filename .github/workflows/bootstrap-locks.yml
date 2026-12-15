@@ -1,0 +1,65 @@
+name: EatLand dependency bootstrap
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Inspect release metadata or resolve dependency locks
+        type: choice
+        options: [inspect, resolve]
+        default: inspect
+        required: true
+      flutter_sha256:
+        description: Reviewed Linux Flutter archive SHA-256 for resolve
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    if: github.repository == 'RomanSachkovskiy/EatLand' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      EATLAND_FLUTTER_ARCHIVE_SHA256: ${{ inputs.flutter_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the artifact directory
+        run: printf 'BOOTSTRAP_OUTPUT=%s/eatland-bootstrap-%s-%s\n' "$RUNNER_TEMP" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+      - name: Verify the owner history
+        env:
+          EATLAND_SIGNING_PUBKEY: ${{ vars.EATLAND_SIGNING_PUBKEY }}
+        run: python3 scripts/check_history.py --before 0000000000000000000000000000000000000000 --after "$GITHUB_SHA"
+      - name: Verify the public inputs
+        run: |
+          python3 scripts/check_public.py
+          python3 scripts/check_contract.py contracts/1.0.0
+      - name: Inspect official Flutter release metadata
+        if: inputs.mode == 'inspect'
+        run: |
+          mkdir -m 700 -- "$BOOTSTRAP_OUTPUT"
+          python3 scripts/ci/flutter-release.py > "$BOOTSTRAP_OUTPUT/flutter-release.json"
+          printf '%s\n' "$GITHUB_SHA" > "$BOOTSTRAP_OUTPUT/COMMIT"
+      - name: Install checked Flutter, Java and generator tools
+        if: inputs.mode == 'resolve'
+        run: scripts/ci/environment.sh
+      - name: Install pinned Android SDK packages
+        if: inputs.mode == 'resolve'
+        run: scripts/ci/android-tools.sh
+      - name: Resolve dependency locks
+        if: inputs.mode == 'resolve'
+        run: |
+          scripts/ci/versions.sh
+          scripts/ci/bootstrap-locks.sh "$BOOTSTRAP_OUTPUT"
+      - name: Upload review inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dependency-bootstrap-${{ inputs.mode }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/eatland-bootstrap-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 7

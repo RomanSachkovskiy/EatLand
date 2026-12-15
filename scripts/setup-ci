@@ -1,0 +1,35 @@
+#!/bin/sh
+# Linux x86_64 on a standard GitHub-hosted runner.
+set -eu
+if [ "${GITHUB_ACTIONS:-}" != true ] ||
+   [ "${EATLAND_SIGNING_BUNDLE_V1+x}${MOON_SIGNING_BUNDLE_V1+x}" != '' ]; then
+  printf '%s\n' 'Install tools on the GitHub-hosted CI runner without signing bindings.' >&2
+  exit 1
+fi
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+tools="$root/.toolchains"
+mkdir -p "$tools"
+temporary=$(mktemp -d "$tools/.setup.XXXXXXXX")
+trap 'rm -rf -- "$temporary"' EXIT HUP INT TERM
+download() {
+  url=$1
+  checksum=$2
+  file=$3
+  printf '%s' "$checksum" | grep -Eq '^[0-9a-f]{64}$'
+  curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+    --output "$file" "$url"
+  printf '%s  %s\n' "$checksum" "$file" | sha256sum --check
+}
+download https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.3-stable.tar.xz \
+  "${EATLAND_FLUTTER_ARCHIVE_SHA256:?Missing reviewed Flutter Linux archive SHA-256}" "$temporary/flutter.tar.xz"
+download https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz \
+  bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e "$temporary/temurin.tar.gz"
+download https://repo.maven.apache.org/maven2/org/openapitools/openapi-generator-cli/7.28.0/openapi-generator-cli-7.28.0.jar \
+  5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00 "$temporary/openapi-generator.jar"
+mkdir "$temporary/java"
+tar -xf "$temporary/flutter.tar.xz" -C "$temporary"
+tar -xf "$temporary/temurin.tar.gz" --strip-components=1 -C "$temporary/java"
+for name in flutter java openapi-generator.jar; do
+  [ ! -e "$tools/$name" ] || { printf '%s\n' 'Use a clean .toolchains directory.' >&2; exit 1; }
+done
+mv "$temporary/flutter" "$temporary/java" "$temporary/openapi-generator.jar" "$tools/"

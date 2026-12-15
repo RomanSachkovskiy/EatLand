@@ -1,0 +1,84 @@
+name: EatLand checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  public-tree:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 scripts/check_public.py
+      - run: python3 -m unittest discover -s scripts/tests -v
+      - name: Verify the owner history
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          BEFORE: ${{ github.event.before }}
+          EATLAND_SIGNING_PUBKEY: ${{ vars.EATLAND_SIGNING_PUBKEY }}
+        run: python3 scripts/check_history.py --before "$BEFORE" --after "$GITHUB_SHA"
+      - name: Verify the approved API transfer
+        run: python3 scripts/check_contract.py contracts/1.0.0
+
+  clients:
+    needs: public-tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      EATLAND_FLUTTER_ARCHIVE_SHA256: ${{ vars.EATLAND_FLUTTER_ARCHIVE_SHA256 }}
+      EATLAND_ANDROID_ARCHIVE_SHA256: ${{ vars.EATLAND_ANDROID_ARCHIVE_SHA256 }}
+      EATLAND_REQUIRE_ANDROID_SHA256: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require reviewed resolution metadata
+        run: |
+          failed=0
+          for file in apps/eatland/pubspec.lock apps/eatland/android/app/gradle.lockfile \
+            apps/eatland/android/gradle/verification-metadata.xml apps/telegram/gradle.lockfile \
+            apps/telegram/sdk/gradle.lockfile scripts/locks/sdk-dart.pubspec.lock \
+            apps/telegram/gradle/verification-metadata.xml; do
+            if [ ! -s "$file" ]; then printf 'Missing reviewed input: %s\n' "$file"; failed=1; fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo 'Run the dependency bootstrap workflow and review its artifacts.'
+            exit 1
+          fi
+      - run: scripts/ci/environment.sh
+      - run: scripts/ci/android-tools.sh
+      - run: scripts/ci/versions.sh
+      - run: scripts/generate-sdks
+      - run: scripts/check-sdk-builds
+      - name: Verify Flutter clients
+        working-directory: apps/eatland
+        run: |
+          flutter pub get --enforce-lockfile
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze
+          flutter test
+          flutter pub deps --json > "$RUNNER_TEMP/flutter-dependencies.json"
+          python3 ../../scripts/check_dependency_graph.py "$RUNNER_TEMP/flutter-dependencies.json"
+          flutter build web --no-web-resources-cdn
+          flutter build apk --debug
+      - name: Smoke-test the static Web build
+        env:
+          EATLAND_CHROMIUM: google-chrome
+        run: node scripts/web-smoke.mjs
+      - name: Verify Telegram shell and build
+        working-directory: apps/telegram
+        run: |
+          ./gradlew --no-daemon --dependency-verification strict check build
+          ./gradlew --no-daemon --dependency-verification strict run --args=--check
+      - name: Check resolved dependency boundaries and advisories
+        run: scripts/ci/strict-audit.sh
+      - name: Record Android runtime scope
+        run: echo 'The debug APK was built. Android on-device runtime smoke was not run.'

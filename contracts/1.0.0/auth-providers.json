@@ -1,0 +1,6 @@
+{
+  "providers": [
+    { "provider": "EMAIL", "availability": "DISABLED", "unavailableReason": "SIGN_IN_DISABLED" },
+    { "provider": "FUTURE_PROVIDER", "availability": "FUTURE_STATE", "unavailableReason": null }
+  ]
+}

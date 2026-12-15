@@ -1,0 +1,40 @@
+# EatLand
+
+EatLand contains the public client infrastructure for Flutter Android and Web
+and a separate Telegram JVM process. The server owns the catalogue, planning,
+authorization and entitlements. This repository provides client scaffolding for
+the infrastructure milestone.
+
+## Status
+
+The approved OpenAPI 1.0.0 transfer is imported. Flutter uses the generated
+SDK for the public provider-availability probe. Telegram has a generated-SDK
+adapter and an offline configuration check. The integrations and toolchain
+still require a clean execution and lockfile review. See [handoff](docs/HANDOFF.md).
+
+## Checks and builds
+
+Run the public-tree and contract checks in the trusted signing workspace:
+
+```sh
+env -u EATLAND_SIGNING_BUNDLE_V1 python3 -m unittest discover -s scripts/tests -v
+env -u EATLAND_SIGNING_BUNDLE_V1 python3 scripts/check_contract.py contracts/1.0.0
+env -u EATLAND_SIGNING_BUNDLE_V1 python3 scripts/check_public.py
+env -u EATLAND_SIGNING_BUNDLE_V1 git diff --cached --check
+```
+
+GitHub Actions runs the pinned setup, SDK generation, Flutter Android and Web
+builds, Telegram build, browser smoke and dependency audit. Follow
+[development](docs/DEVELOPMENT.md) for initial lock bootstrap and the strict
+workflow. Follow [API import](docs/API_IMPORT.md) for a separately approved
+contract update.
+
+Set `EATLAND_API_ORIGIN` to an HTTPS origin for configuration only. For Flutter
+pass it with `--dart-define=EATLAND_API_ORIGIN=https://api.example.test`.
+For Telegram pass it as an environment variable. Frontend configuration is public.
+The synthetic Flutter client is injected by tests. Telegram check mode requires
+no bot token.
+
+Git signing uses the independently reviewed helper and separate owner approvals
+for each commit and push. See [security](docs/SECURITY.md). The project licence
+is pending an owner decision. Public visibility alone grants no project licence.

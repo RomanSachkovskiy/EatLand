@@ -1,0 +1,4 @@
+* text=auto eol=lf
+/contracts/1.0.0/** -text
+*.jar binary
+/apps/*/**/gradlew.bat -text

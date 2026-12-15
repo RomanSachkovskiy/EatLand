@@ -1,0 +1,22 @@
+name: eatland
+description: EatLand client infrastructure shell.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.14.3 <4.0.0'
+  flutter: '3.50.3'
+
+dependencies:
+  dio: 5.9.2
+  eatland_sdk:
+    path: ../../packages/sdk-dart
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
