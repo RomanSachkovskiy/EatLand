@@ -1,0 +1,18 @@
+# Strict CI after importing the reviewed dependency locks
+
+GitHub Verified confirmed `596ed6d409e6a1e174744f0de392ee7bfb4e179e`
+and tree `944b7b0e95e470259261ecad399863b07dcc1af0` on `main`.
+
+Run `49532206550` passed the public tree, 18 tests, owner signature and
+approved contract. The client job passed the reviewed-lock gate, pinned tool
+installation, tool version checks, and two independent SDK generations.
+The Dart build runner completed before `dart analyze` returned exit code 2.
+The two diagnostics in generated `DefaultApi` were unused imports for
+`JsonObject` and `Problem`. Flutter client verification, Web smoke, Telegram
+build and the live dependency audit were skipped on that run.
+
+The next candidate uses a template derived from the same verified CLI JAR
+for the exact approved contract. It imports the serializer and the three
+success models used in the Dart API. The generator still produces and
+exports Problem Details. The contract, locks and analyzer settings are
+preserved. The corrected generation and analysis require a new strict CI run.

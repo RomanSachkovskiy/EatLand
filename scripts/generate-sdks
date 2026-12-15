@@ -14,10 +14,11 @@ java -jar "$jar" validate -i contracts/1.0.0/openapi.json
 mkdir -p packages
 temporary=$(mktemp -d packages/.generated.XXXXXXXX)
 trap 'rm -rf -- "$temporary"' EXIT HUP INT TERM
+python3 scripts/ci/dart-api-template.py "$jar" "$temporary/dart-templates"
 generate() {
   output=$1
   java -jar "$jar" generate -i contracts/1.0.0/openapi.json -g dart-dio \
-    -o "$output/sdk-dart" --additional-properties=pubName=eatland_sdk,clientName=EatLandSdk,pubPublishTo=none,hideGenerationTimestamp=true
+    -t "$temporary/dart-templates" -o "$output/sdk-dart" --additional-properties=pubName=eatland_sdk,clientName=EatLandSdk,pubPublishTo=none,hideGenerationTimestamp=true
   java -jar "$jar" generate -i contracts/1.0.0/openapi.json -g kotlin --library jvm-okhttp4 \
     -o "$output/sdk-kotlin" --additional-properties=packageName=eatland.sdk,sourceFolder=src/main/kotlin,serializationLibrary=moshi,omitGradleWrapper=true,hideGenerationTimestamp=true
 }
