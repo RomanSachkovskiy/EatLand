@@ -77,9 +77,8 @@ class PublicApiProbe implements BackendProbe {
     );
     final api = EatLandSdk(dio: dio, interceptors: []).getDefaultApi();
     try {
-      return (await api.listAuthProviders().timeout(
-        const Duration(seconds: 5),
-      )).data;
+      return (await api.listAuthProviders().timeout(const Duration(seconds: 5)))
+          .data;
     } finally {
       dio.close(force: true);
     }

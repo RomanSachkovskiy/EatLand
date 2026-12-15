@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
@@ -37,33 +37,60 @@ const server = createServer(async (request, response) => {
 const loopback = '127.0.0.1';
 const profile = await mkdtemp(join(tmpdir(), 'eatland-web-'));
 let browser;
+let socket;
 
 try {
   server.listen(0, loopback);
   await once(server, 'listening');
   browser = spawn(process.env.EATLAND_CHROMIUM ?? 'chromium', [
     '--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking',
-    '--disable-dev-shm-usage', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
-    'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+    '--disable-dev-shm-usage', `--remote-debugging-address=${loopback}`,
+    '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let browserError;
+  let stderr = '';
+  browser.on('error', (error) => { browserError = error; });
+  browser.stderr.setEncoding('utf8');
+  browser.stderr.on('data', (data) => { stderr = (stderr + data).slice(-4096); });
+
+  const portFile = join(profile, 'DevToolsActivePort');
+  let endpoint;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (browserError) throw browserError;
+    if (browser.exitCode !== null || browser.signalCode !== null) break;
+    try {
+      const [port, path] = (await readFile(portFile, 'utf8')).trim().split('\n');
+      if (/^[1-9]\d{0,4}$/.test(port) && /^\/devtools\/browser\/[a-f0-9-]+$/.test(path)) {
+        endpoint = `ws://${loopback}:${port}${path}`;
+        break;
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    await pause(200);
+  }
+  if (!endpoint) throw new Error(`Chromium did not expose a loopback debugger.\n${stderr}`);
+
+  socket = new WebSocket(endpoint);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Chromium debugger did not connect.')), 5000);
+    socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+    socket.addEventListener('error', () => {
+      clearTimeout(timer);
+      reject(new Error('Chromium debugger connection failed.'));
+    }, { once: true });
+  });
 
   const pending = new Map();
   let nextId = 0;
-  let received = '';
-  browser.stdio[4].setEncoding('utf8');
-  browser.stdio[4].on('data', (data) => {
-    received += data;
-    const messages = received.split('\0');
-    received = messages.pop();
-    for (const raw of messages) {
-      const message = JSON.parse(raw);
-      const waiter = pending.get(message.id);
-      if (!waiter) continue;
-      clearTimeout(waiter.timer);
-      pending.delete(message.id);
-      if (message.error) waiter.reject(new Error(message.error.message));
-      else waiter.resolve(message.result);
-    }
+  socket.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data);
+    const waiter = pending.get(message.id);
+    if (!waiter) return;
+    clearTimeout(waiter.timer);
+    pending.delete(message.id);
+    if (message.error) waiter.reject(new Error(message.error.message));
+    else waiter.resolve(message.result);
   });
   const failPending = () => {
     for (const waiter of pending.values()) {
@@ -72,9 +99,9 @@ try {
     }
     pending.clear();
   };
-  browser.on('error', failPending);
   browser.on('exit', failPending);
-  browser.stdio[3].on('error', failPending);
+  socket.addEventListener('close', failPending);
+  socket.addEventListener('error', failPending);
 
   function send(method, params = {}, sessionId) {
     return new Promise((resolve, reject) => {
@@ -84,7 +111,7 @@ try {
         reject(new Error(`Chromium command timed out: ${method}`));
       }, 5000);
       pending.set(id, { resolve, reject, timer });
-      browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
+      socket.send(JSON.stringify({ id, method, params, sessionId }));
     });
   }
 
@@ -125,11 +152,12 @@ try {
     console.log(`Web smoke passed at ${width}px`);
   }
 } finally {
+  if (socket?.readyState === WebSocket.OPEN) socket.close();
   if (browser && browser.exitCode === null && browser.signalCode === null && browser.pid) {
     browser.kill();
     await Promise.race([once(browser, 'exit'), pause(2000)]);
     if (browser.exitCode === null && browser.signalCode === null) browser.kill('SIGKILL');
   }
   server.close();
-  await rm(profile, { recursive: true, force: true });
+  await rm(profile, { recursive: true, force: true, maxRetries: 3 });
 }

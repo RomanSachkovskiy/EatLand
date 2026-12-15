@@ -35,3 +35,25 @@ downloads from Maven Central and the Gradle Plugin Portal. The other
 verification settings and lockfiles are unchanged. The workflow gives Dart and
 Kotlin SDK checks independent prerequisites so each client path can report
 where it stops.
+
+Run `49561271230` on GitHub Verified commit
+`dad9b27f7b5942fc009d0ef0690555ff15a65693` passed strict Dart and Kotlin SDK
+checks, Flutter tests, Flutter Web build, Android debug APK build, and the
+Telegram build and offline startup check. The Android runtime smoke remains
+separate. Four checks failed:
+
+- The pinned Dart formatter identified two source files. The candidate uses
+  the exact formatted output from the run.
+- Flutter 3.50.3 marks the SDK Material import deprecated. The application
+  uses the replacement Material UI package. The app lock pins the published
+  archive hashes for Material UI 1.14.0, Cupertino UI 1.1.8 and intl 0.20.3,
+  and records the existing SDK's Flutter localizations package.
+- Chrome timed out on the initial DevTools pipe command before loading the
+  Web app. The smoke harness now waits for Chrome's DevTools endpoint and
+  uses a loopback WebSocket. A local synthetic transport fixture passed for
+  both viewports. Actual browser smoke awaits the next strict run.
+- The dependency audit hit invalid input handling before reporting advisory
+  results. The Dart build lock includes `_fe_analyzer_shared`, which the
+  audit's package-name pattern rejected. The corrected pattern accepts this
+  locked package and reports specific validation diagnostics on failure.
+  The live audit remains pending.

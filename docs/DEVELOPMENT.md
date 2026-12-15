@@ -54,7 +54,9 @@ Android ZIP. Hosted adb is used for discovery only.
 The main workflow fails on missing locks and performs fresh dependency and
 tool verification. On a successful run it builds and checks Flutter Android,
 Flutter Web and Telegram, reruns the SDK generation for determinism and runs
-the adapter tests. The pinned Dart generator template is derived from the verified
+the adapter tests. The Flutter shell uses the pinned
+`material_ui` package for the Material widgets moved out of the Flutter
+SDK. Its pub lock records the official archive hashes. The pinned Dart generator template is derived from the verified
 CLI JAR and lists the path-encoding helper and three success types used by the
 OpenAPI 1.0.0 client. Problem
 Details remains a generated model, and the full Dart analyzer runs on the SDK.

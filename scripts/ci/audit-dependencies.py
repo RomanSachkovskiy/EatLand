@@ -11,6 +11,12 @@ import urllib.request
 OSV_URL = "https://api.osv.dev/v1/querybatch"
 MAVEN_NAME = re.compile(r"[A-Za-z0-9._-]+:[A-Za-z0-9._-]+")
 VERSION = re.compile(r"[A-Za-z0-9._+-]+")
+PUB_NAME = re.compile(r"[a-z_][a-z0-9_]*")
+
+
+class AuditInputError(ValueError):
+    """Diagnostic with a fixed message that can be printed in CI."""
+
 
 
 def read_graphs(pub_graphs, maven_graphs):
@@ -22,21 +28,21 @@ def read_graphs(pub_graphs, maven_graphs):
             name = package["name"]
             if source in {"root", "sdk"} or (source, name) == ("path", "eatland_sdk"):
                 continue
-            if source != "hosted" or not re.fullmatch(r"[a-z][a-z0-9_]*", name):
-                raise ValueError(f"{path.name}: unsupported Dart dependency source or package name")
+            if source != "hosted" or not PUB_NAME.fullmatch(name):
+                raise AuditInputError(f"{path.name}: unsupported Dart dependency source or package name")
             dependencies.add(("Pub", name, package["version"]))
     for path in maven_graphs:
         packages = json.loads(path.read_text())
         if not packages:
-            raise ValueError(f"{path.name}: empty Maven graph")
+            raise AuditInputError(f"{path.name}: empty Maven graph")
         for package in packages:
             if package["ecosystem"] != "Maven" or not MAVEN_NAME.fullmatch(package["name"]):
-                raise ValueError(f"{path.name}: unsupported Maven coordinate")
+                raise AuditInputError(f"{path.name}: unsupported Maven coordinate")
             dependencies.add(("Maven", package["name"], package["version"]))
     if not {item[0] for item in dependencies} == {"Maven", "Pub"}:
-        raise ValueError("Both Maven and Pub dependency graphs are required")
+        raise AuditInputError("Both Maven and Pub dependency graphs are required")
     if any(not VERSION.fullmatch(version) for _, _, version in dependencies):
-        raise ValueError("Invalid resolved version")
+        raise AuditInputError("Invalid resolved version")
     return sorted(dependencies)
 
 
@@ -52,17 +58,17 @@ def audit(dependencies):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=30) as response:
             if response.url != OSV_URL:
-                raise ValueError("Unexpected OSV API origin")
+                raise AuditInputError("Unexpected OSV API origin")
             results = json.load(response)["results"]
         if len(results) != len(batch):
-            raise ValueError("OSV batch result length mismatch")
+            raise AuditInputError("OSV batch result length mismatch")
         for dependency, result in zip(batch, results):
             if result.get("next_page_token"):
-                raise ValueError("Incomplete OSV response")
+                raise AuditInputError("Incomplete OSV response")
             for finding in result.get("vulns", []):
                 advisory = finding["id"]
                 if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", advisory):
-                    raise ValueError("Invalid OSV advisory ID")
+                    raise AuditInputError("Invalid OSV advisory ID")
                 print(f"{' '.join(dependency)}: {advisory}")
                 findings += 1
     print(f"OSV checked {len(dependencies)} resolved package versions, {findings} findings")
@@ -76,6 +82,9 @@ def main():
     args = parser.parse_args()
     try:
         return audit(read_graphs(args.pub, args.maven))
+    except AuditInputError as error:
+        print(f"Dependency audit incomplete: {error}", file=sys.stderr)
+        return 2
     except (OSError, ValueError, TypeError, KeyError) as error:
         print(f"Dependency audit incomplete: {type(error).__name__}", file=sys.stderr)
         return 2

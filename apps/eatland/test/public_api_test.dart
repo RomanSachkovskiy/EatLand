@@ -54,7 +54,8 @@ String _fixture(String name) =>
 
 String _decimalRoundTrip(String value) {
   final parts = value.split('.');
-  final cents = BigInt.parse(parts[0]) * BigInt.from(100) + BigInt.parse(parts[1]);
+  final cents =
+      BigInt.parse(parts[0]) * BigInt.from(100) + BigInt.parse(parts[1]);
   final digits = cents.toString();
   return '${digits.substring(0, digits.length - 2)}.${digits.substring(digits.length - 2)}';
 }
@@ -62,18 +63,21 @@ String _decimalRoundTrip(String value) {
 void main() {
   final origin = Uri.parse('https://api.example.test');
 
-  test('generated provider model preserves unknown values and null reason', () async {
-    final probe = PublicApiProbe(
-      origin,
-      adapter: FixtureAdapter(200, _fixture('auth-providers.json')),
-    );
-    final providers = (await probe.providers())!.providers;
-    expect(providers.length, 2);
-    expect(providers.every((provider) => !mayOfferSignIn(provider)), isTrue);
-    expect(providers.last.provider, 'FUTURE_PROVIDER');
-    expect(providers.last.availability, 'FUTURE_STATE');
-    expect(providers.last.unavailableReason, isNull);
-  });
+  test(
+    'generated provider model preserves unknown values and null reason',
+    () async {
+      final probe = PublicApiProbe(
+        origin,
+        adapter: FixtureAdapter(200, _fixture('auth-providers.json')),
+      );
+      final providers = (await probe.providers())!.providers;
+      expect(providers.length, 2);
+      expect(providers.every((provider) => !mayOfferSignIn(provider)), isTrue);
+      expect(providers.last.provider, 'FUTURE_PROVIDER');
+      expect(providers.last.availability, 'FUTURE_STATE');
+      expect(providers.last.unavailableReason, isNull);
+    },
+  );
 
   test('redirect response cannot activate an API success state', () async {
     final probe = PublicApiProbe(
@@ -108,7 +112,10 @@ void main() {
       );
       expect(problem?.code, 'SYNTHETIC');
       expect(problem?.status, status);
-      final probe = PublicApiProbe(origin, adapter: FixtureAdapter(status, body));
+      final probe = PublicApiProbe(
+        origin,
+        adapter: FixtureAdapter(status, body),
+      );
       expect(await probe.check(), BackendState.error);
       expect(publicFailure(status), entry.value);
     }
