@@ -59,18 +59,26 @@ jobs:
       - run: scripts/ci/environment.sh
       - run: scripts/ci/android-tools.sh
       - run: scripts/ci/versions.sh
-      - run: scripts/generate-sdks
-      - name: Verify the generated SDKs
-        id: sdk
-        run: scripts/check-sdk-builds
+      - name: Generate the SDKs reproducibly
+        id: generated
+        run: scripts/generate-sdks
+      - name: Verify the generated Dart SDK
+        id: dart_sdk
+        run: scripts/check-sdk-builds dart
+      - name: Verify the generated Kotlin SDK
+        id: kotlin_sdk
+        if: ${{ !cancelled() && steps.generated.outcome == 'success' }}
+        run: scripts/check-sdk-builds kotlin
       - name: Resolve locked Flutter dependencies
         id: flutter_pub
+        if: ${{ !cancelled() && steps.dart_sdk.outcome == 'success' }}
         working-directory: apps/eatland
         run: |
           flutter pub get --enforce-lockfile
           flutter pub deps --json > "$RUNNER_TEMP/flutter-dependencies.json"
           python3 ../../scripts/check_dependency_graph.py "$RUNNER_TEMP/flutter-dependencies.json"
       - name: Verify Flutter formatting
+        if: ${{ !cancelled() && steps.flutter_pub.outcome == 'success' }}
         working-directory: apps/eatland
         run: |
           if ! dart format --output=none --set-exit-if-changed lib test; then
@@ -101,13 +109,13 @@ jobs:
         working-directory: apps/eatland
         run: flutter build apk --debug
       - name: Verify Telegram shell and build
-        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.kotlin_sdk.outcome == 'success' }}
         working-directory: apps/telegram
         run: |
           ./gradlew --no-daemon --dependency-verification strict check build
           ./gradlew --no-daemon --dependency-verification strict run --args=--check
       - name: Check resolved dependency boundaries and advisories
-        if: ${{ !cancelled() && steps.flutter_android.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.flutter_android.outcome == 'success' && steps.kotlin_sdk.outcome == 'success' }}
         run: scripts/ci/strict-audit.sh
       - name: Record Android runtime scope
         if: ${{ !cancelled() && steps.flutter_android.outcome == 'success' }}

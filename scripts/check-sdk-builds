@@ -6,14 +6,21 @@ if [ "${EATLAND_SIGNING_BUNDLE_V1+x}${MOON_SIGNING_BUNDLE_V1+x}" != '' ]; then
 fi
 cd "$(dirname "$0")/.."
 root=$PWD
-(
+check_dart() (
   cd packages/sdk-dart
   cp "$root/scripts/locks/sdk-dart.pubspec.lock" pubspec.lock
   dart pub get --enforce-lockfile
   dart run build_runner build
   dart analyze
 )
-(
+check_kotlin() (
   cd apps/telegram
   ./gradlew --no-daemon --dependency-verification strict :sdk:check
 )
+
+case "${1:-all}" in
+  dart) check_dart ;;
+  kotlin) check_kotlin ;;
+  all) check_dart; check_kotlin ;;
+  *) printf '%s\n' 'Usage: check-sdk-builds [dart|kotlin|all]' >&2; exit 2 ;;
+esac

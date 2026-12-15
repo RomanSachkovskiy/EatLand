@@ -24,3 +24,14 @@ the template omitted the generated helper for the UUID path parameter.
 The amended candidate restores that helper import. Independent client checks
 now report their own results after their prerequisites pass, while a failed
 format, analysis, test, build or audit still fails the job.
+
+Run `49543973340` on GitHub Verified commit
+`abb07b973b6f43eae815844e9f919b9261440b96` passed the public tree, owner
+signature, contract, reproducible SDK generation and full Dart SDK analysis.
+Gradle then rejected the POM for `org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.8.0`
+because the Telegram verification metadata did not include it. The candidate
+pins the exact published Maven Central SHA-256 after matching byte-for-byte
+downloads from Maven Central and the Gradle Plugin Portal. The other
+verification settings and lockfiles are unchanged. The workflow gives Dart and
+Kotlin SDK checks independent prerequisites so each client path can report
+where it stops.
