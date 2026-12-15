@@ -41,12 +41,11 @@ Android ZIP. Hosted adb is used for discovery only.
    Review the hashes recorded by Gradle against trusted upstream artifacts or
    documented upstream checksums. Check the Dart locks use the official pub
    repository and the approved local SDK path. Keep the two separate pub locks.
-4. Set the public repository variables in **Settings → Secrets and variables →
-   Actions → Variables** with the owner's authorization. `EATLAND_SIGNING_PUBKEY`
-   contains the approved public SSH key and is needed before the first push.
-   `EATLAND_FLUTTER_ARCHIVE_SHA256` contains the reviewed Flutter SHA-256.
-   `EATLAND_ANDROID_ARCHIVE_SHA256` contains three reviewed lines in
-   `sha256  filename` form, as recorded in the bootstrap report.
+4. Configure the approved public SSH key as the repository variable
+   `EATLAND_SIGNING_PUBKEY` under **Settings → Secrets and variables →
+   Actions → Variables** before the first push. Commit the reviewed public
+   Flutter and Android archive SHA-256 values with the strict CI inputs. The
+   strict workflow independently checks these pins before unpacking.
 5. Present the reviewed lockfiles and verification XML in a separate signed
    commit. On publication, verify the strict workflow against that exact SHA.
 

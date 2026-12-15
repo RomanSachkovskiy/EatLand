@@ -33,8 +33,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
-      EATLAND_FLUTTER_ARCHIVE_SHA256: ${{ vars.EATLAND_FLUTTER_ARCHIVE_SHA256 }}
-      EATLAND_ANDROID_ARCHIVE_SHA256: ${{ vars.EATLAND_ANDROID_ARCHIVE_SHA256 }}
+      EATLAND_FLUTTER_ARCHIVE_SHA256: '2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce'
+      EATLAND_ANDROID_ARCHIVE_SHA256: |
+        37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e  platform-36_r02.zip
+        5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b  build-tools_r36_linux.zip
+        7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  commandlinetools-linux-13114758_latest.zip
       EATLAND_REQUIRE_ANDROID_SHA256: 'true'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
