@@ -37,13 +37,15 @@ def inspect(path, data, mode="100644"):
         return "closed material path"
     if mode not in {"100644", "100755"} or PurePosixPath(path).suffix.lower() in BLOCKED_EXTENSIONS:
         return "prohibited file type"
-    if path.endswith("/gradle/wrapper/gradle-wrapper.jar") and path in {
-        "apps/telegram/gradle/wrapper/gradle-wrapper.jar",
-        "apps/eatland/android/gradle/wrapper/gradle-wrapper.jar",
-    }:
+    wrapper_digests = {
+        "apps/telegram/gradle/wrapper/gradle-wrapper.jar":
+            "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172",
+        "apps/eatland/android/gradle/wrapper/gradle-wrapper.jar":
+            "b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13",
+    }
+    if path in wrapper_digests:
         digest = hashlib.sha256(data).hexdigest()
-        expected = "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172"
-        return None if digest == expected else "unapproved Gradle Wrapper JAR"
+        return None if digest == wrapper_digests[path] else "unapproved Gradle Wrapper JAR"
     if len(data) > 8 * 1024 * 1024 or b"\0" in data:
         return "oversized or unreviewed binary file"
     for pattern in PATTERNS:

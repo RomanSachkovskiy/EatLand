@@ -9,17 +9,18 @@ trusted local checks and the independently reviewed signing helper.
 | Flutter / embedded Dart | 3.50.3 / 3.14.3 stable |
 | Temurin | 21.0.13.1+2 |
 | Kotlin | 2.4.21 |
-| Gradle Wrapper | 8.14.4 |
-| AGP | 8.13.2 |
+| Gradle Wrapper, Android / Telegram | 9.3.1 / 8.14.4 |
+| AGP | 9.1.1 |
 | Android platform | android-36, revision 2 |
 | Android Build Tools | 36.0.0 |
 | Android command-line tools | 19.0 |
 | OpenAPI Generator | 7.28.0 |
 
-The Gradle Wrapper JAR and Gradle ZIP, Temurin and the generator have
+Both Gradle Wrapper JARs and ZIPs, Temurin and the generator have
 SHA-256 pins. Flutter's pinned source maps to stable Dart 3.14.3. The runner
 checks the reviewed SHA-256 against the official Flutter release record and
-archive. Android ZIP names and published checksums come from Google's SDK
+archive. Android uses Flutter 3.50.3's minimum supported Gradle and AGP pair.
+Telegram uses its independent wrapper. Android ZIP names and published checksums come from Google's SDK
 repository. Strict CI also verifies the separately reviewed SHA-256 for each
 Android ZIP. Hosted adb is used for discovery only.
 

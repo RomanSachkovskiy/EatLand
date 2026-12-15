@@ -8,5 +8,10 @@ grep -Eq 'Temurin-21\.0\.13\.1\+2|build 21\.0\.13\.1\+2' "$RUNNER_TEMP/eatland-j
 sdkmanager --version
 grep -Ex 'Pkg.Revision[[:space:]]*=[[:space:]]*2' "$ANDROID_HOME/platforms/android-36/source.properties"
 grep -Ex 'Pkg.Revision[[:space:]]*=[[:space:]]*36\.0\.0' "$ANDROID_HOME/build-tools/36.0.0/source.properties"
-(cd apps/telegram && ./gradlew --no-daemon --version)
+(cd apps/eatland/android && ./gradlew --no-daemon --version) |
+  tee "$RUNNER_TEMP/eatland-android-gradle-version.txt"
+grep -Fx 'Gradle 9.3.1' "$RUNNER_TEMP/eatland-android-gradle-version.txt"
+(cd apps/telegram && ./gradlew --no-daemon --version) |
+  tee "$RUNNER_TEMP/eatland-telegram-gradle-version.txt"
+grep -Fx 'Gradle 8.14.4' "$RUNNER_TEMP/eatland-telegram-gradle-version.txt"
 flutter doctor -v
