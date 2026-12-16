@@ -27,6 +27,10 @@ case "${1:-}" in
     echo 'KVM character device accessible to runner user.' > "$evidence/kvm.txt"
     ;;
   install)
+    # QEMU loads libpulse even when the emulator runs with audio disabled.
+    sudo apt-get -o Acquire::Retries=3 update
+    sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libpulse0
+    dpkg-query -W -f='${Package} ${Version}\n' libpulse0 > "$evidence/runner-packages.txt"
     temporary=$(mktemp -d "$RUNNER_TEMP/android-runtime-tools.XXXXXXXX")
     trap 'rm -rf -- "$temporary"' EXIT
     root=${ANDROID_HOME:?}
