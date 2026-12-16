@@ -53,3 +53,13 @@ Clients use the public API and have no direct database access.
   recovery rules in `docs/RELEASE_RETENTION.md`. Pass the first-release gate
   for the concrete adapter and obtain separate owner authorization before
   enabling deletion.
+
+## CI performance
+
+Target 90 seconds from workflow creation through every required check on the
+current SHA, including Android runtime and live OSV. Rerun checks each time.
+Prefer independent jobs, verified input caching and removal of duplicate work.
+Preserve coverage, quality, security and reproducibility. Measure cold and warm
+latency, critical path and runner-minutes for infrastructure changes. Explain
+growth, investigate safe optimizations and report material regressions to the
+owner. See [CI performance](docs/CI_PERFORMANCE.md).

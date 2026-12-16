@@ -22,8 +22,10 @@ generate() {
   java -jar "$jar" generate -i contracts/1.0.0/openapi.json -g kotlin --library jvm-okhttp4 \
     -o "$output/sdk-kotlin" --additional-properties=packageName=eatland.sdk,sourceFolder=src/main/kotlin,serializationLibrary=moshi,omitGradleWrapper=true,hideGenerationTimestamp=true
 }
-generate "$temporary/first"
+generate "$temporary/first" &
+first_pid=$!
 generate "$temporary/second"
+wait "$first_pid"
 diff -qr "$temporary/first" "$temporary/second"
 for sdk in sdk-dart sdk-kotlin; do
   [ ! -e "packages/$sdk" ] && [ ! -L "packages/$sdk" ] ||

@@ -15,4 +15,14 @@
    the evidence input manifest to the final executable inputs.
 7. Record independent findings and obtain the owner's acceptance decision.
 
-See [final verification](evidence/infra-01/FINAL_VERIFICATION.md) for the current gate status.
+## INFRA-01.1
+
+Check the [equivalence matrix and benchmarks](CI_PERFORMANCE.md) against
+the signed SHA. Verify SHA-256 for each downloaded artifact ZIP against the
+Actions API and check the nested evidence manifests. Confirm the same APK
+digest in producer and runtime. Reconcile all four resolved graphs with
+the inventory and OSV response count. Review negative tests and actual
+device assertions, the exact cache keys, hit/miss and integrity logs, and
+the status of each required job. Keep failures in the sample log. Compare
+fresh cold and warmed dispatches and explain differences in runner image,
+queue and elapsed time. Report any material regressions before acceptance.

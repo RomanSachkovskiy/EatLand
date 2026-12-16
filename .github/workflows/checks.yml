@@ -4,50 +4,58 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        description: Full CI cache profile
+        options: [normal, cold]
+        default: normal
 
 permissions:
   contents: read
+
+env:
+  PROFILE: ${{ inputs.profile || 'normal' }}
+  EATLAND_FLUTTER_ARCHIVE_SHA256: '2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce'
+  EATLAND_ANDROID_ARCHIVE_SHA256: |
+    37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e  platform-36_r02.zip
+    5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b  build-tools_r36_linux.zip
+    7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  commandlinetools-linux-13114758_latest.zip
+  EATLAND_REQUIRE_ANDROID_SHA256: 'true'
 
 jobs:
   public-tree:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      sdk: ${{ steps.seal.outputs.digest }}
+    env:
+      EATLAND_JAVA_ONLY: 'true'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Require a clean signing environment and trusted dispatch ref
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          test -z "${EATLAND_SIGNING_BUNDLE_V1+x}${MOON_SIGNING_BUNDLE_V1+x}"
+          if [[ $EVENT == workflow_dispatch ]]; then test "$GITHUB_REF" = refs/heads/main; fi
       - run: python3 scripts/check_public.py
       - name: Run 18 infrastructure tests with synthetic signing keys
-        env:
-          EATLAND_SIGNING_BUNDLE_V1: ''
-          MOON_SIGNING_BUNDLE_V1: ''
         run: env -u EATLAND_SIGNING_BUNDLE_V1 -u MOON_SIGNING_BUNDLE_V1 python3 -m unittest discover -s scripts/tests -v
       - run: python3 scripts/verification/retention_scenarios.py
       - name: Verify the owner history
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request'
         env:
-          BEFORE: ${{ github.event.before }}
+          BEFORE: '0000000000000000000000000000000000000000'
           EATLAND_SIGNING_PUBKEY: ${{ vars.EATLAND_SIGNING_PUBKEY }}
         run: python3 scripts/check_history.py --before "$BEFORE" --after "$GITHUB_SHA"
       - name: Verify the approved API transfer
         run: python3 scripts/check_contract.py contracts/1.0.0
 
-  clients:
-    needs: public-tree
-    runs-on: ubuntu-24.04
-    timeout-minutes: 55
-    env:
-      EATLAND_FLUTTER_ARCHIVE_SHA256: '2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce'
-      EATLAND_ANDROID_ARCHIVE_SHA256: |
-        37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e  platform-36_r02.zip
-        5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b  build-tools_r36_linux.zip
-        7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  commandlinetools-linux-13114758_latest.zip
-      EATLAND_REQUIRE_ANDROID_SHA256: 'true'
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
       - name: Require reviewed resolution metadata
         run: |
           failed=0
@@ -61,66 +69,265 @@ jobs:
             echo 'Run the dependency bootstrap workflow and review its artifacts.'
             exit 1
           fi
+      - run: python3 -m unittest discover -s scripts/verification -p 'test_*.py' -v
       - run: scripts/ci/environment.sh
-      - run: scripts/ci/android-tools.sh
+      - run: scripts/generate-sdks
+      - id: seal
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk/packages"
+          mv packages/sdk-{dart,kotlin} "$RUNNER_TEMP/sdk/packages/"
+          python3 scripts/ci/transfer.py seal sdk "$RUNNER_TEMP/sdk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sdk
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  android:
+    needs: public-tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      graph: ${{ steps.graph.outputs.digest }}
+      apk: ${{ steps.apk.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: prepare
+        uses: ./.github/actions/prepare
+        with:
+          sdk: ${{ needs.public-tree.outputs.sdk }}
+      - run: flutter config --no-analytics --jdk-dir "$JAVA_HOME" --android-sdk "$ANDROID_HOME"
+      - name: Resolve locked Dart SDK and generate serializers
+        working-directory: packages/sdk-dart
+        run: |
+          cp ../../scripts/locks/sdk-dart.pubspec.lock pubspec.lock
+          dart pub get --enforce-lockfile
+          time dart run build_runner build
+      - working-directory: apps/eatland
+        run: flutter pub get --enforce-lockfile
+      - name: Build current debug APK
+        working-directory: apps/eatland
+        run: flutter build apk --debug --no-pub --dart-define=EATLAND_API_ORIGIN=
+      - id: apk
+        run: |
+          mkdir "$RUNNER_TEMP/apk"
+          cp apps/eatland/build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apk/"
+          python3 scripts/ci/transfer.py seal apk "$RUNNER_TEMP/apk"
+      - name: Upload current debug APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apk-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/apk
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Resolve Android graph with strict verification
+        working-directory: apps/eatland/android
+        run: |
+          mkdir "$RUNNER_TEMP/android"
+          EATLAND_GRAPH_OUTPUT="$RUNNER_TEMP/android/android-dependencies.json" \
+            ./gradlew --no-build-cache --dependency-verification strict -I "$GITHUB_WORKSPACE/scripts/ci/dependencies.init.gradle" eatlandResolvedDependencies
       - run: scripts/ci/versions.sh
-      - name: Generate the SDKs reproducibly
-        id: generated
-        run: scripts/generate-sdks
-      - name: Verify the generated Dart SDK
-        id: dart_sdk
-        run: scripts/check-sdk-builds dart
-      - name: Verify the generated Kotlin SDK
-        id: kotlin_sdk
-        if: ${{ !cancelled() && steps.generated.outcome == 'success' }}
-        run: scripts/check-sdk-builds kotlin
-      - name: Resolve locked Flutter dependencies
-        id: flutter_pub
-        if: ${{ !cancelled() && steps.dart_sdk.outcome == 'success' }}
+      - id: graph
+        run: python3 scripts/ci/transfer.py seal android "$RUNNER_TEMP/android"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/android
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Select verified inputs for cache
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        run: |
+          python3 scripts/ci/cache_inputs.py "$GITHUB_JOB" save
+          du -sb "$RUNNER_TEMP/archives"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        with:
+          key: ${{ steps.prepare.outputs.key }}
+          path: ${{ runner.temp }}/archives
+
+  web:
+    needs: public-tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      graph: ${{ steps.graph.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: prepare
+        uses: ./.github/actions/prepare
+        with:
+          sdk: ${{ needs.public-tree.outputs.sdk }}
+      - name: Resolve locked Dart SDK and generate serializers
+        working-directory: packages/sdk-dart
+        run: |
+          cp ../../scripts/locks/sdk-dart.pubspec.lock pubspec.lock
+          dart pub get --enforce-lockfile
+          time dart run build_runner build
+      - working-directory: apps/eatland
+        run: flutter pub get --enforce-lockfile
+      - name: Analyze generated SDK and capture both Pub graphs
+        run: |
+          mkdir "$RUNNER_TEMP/pub"
+          (cd packages/sdk-dart && dart analyze && dart pub deps --json > "$RUNNER_TEMP/pub/dart-sdk-dependencies.json")
+          (cd apps/eatland && flutter pub deps --json > "$RUNNER_TEMP/pub/flutter-dependencies.json")
+          python3 scripts/check_dependency_graph.py "$RUNNER_TEMP/pub/"*.json
+      - name: Format, analyze and test Flutter
         working-directory: apps/eatland
         run: |
-          flutter pub get --enforce-lockfile
-          flutter pub deps --json > "$RUNNER_TEMP/flutter-dependencies.json"
-          python3 ../../scripts/check_dependency_graph.py "$RUNNER_TEMP/flutter-dependencies.json"
-      - name: Verify Flutter formatting
-        if: ${{ !cancelled() && steps.flutter_pub.outcome == 'success' }}
-        working-directory: apps/eatland
-        run: |
-          if ! dart format --output=none --set-exit-if-changed lib test; then
-            dart format --output=show lib test
-            exit 1
-          fi
-      - name: Analyze Flutter
-        if: ${{ !cancelled() && steps.flutter_pub.outcome == 'success' }}
-        working-directory: apps/eatland
-        run: flutter analyze
-      - name: Test Flutter
-        if: ${{ !cancelled() && steps.flutter_pub.outcome == 'success' }}
-        working-directory: apps/eatland
-        run: flutter test
+          time dart format --output=none --set-exit-if-changed lib test
+          time flutter analyze --no-pub
+          time flutter test --no-pub
       - name: Build Flutter Web
-        id: flutter_web
-        if: ${{ !cancelled() && steps.flutter_pub.outcome == 'success' }}
         working-directory: apps/eatland
-        run: flutter build web --no-web-resources-cdn
-      - name: Smoke-test the static Web build
-        if: ${{ !cancelled() && steps.flutter_web.outcome == 'success' }}
+        run: flutter build web --no-pub --no-web-resources-cdn
+      - name: Chromium smoke at both widths
         env:
           EATLAND_CHROMIUM: google-chrome
         run: node scripts/web-smoke.mjs
-      - name: Build Android debug APK
-        id: flutter_android
-        if: ${{ !cancelled() && steps.flutter_pub.outcome == 'success' }}
-        working-directory: apps/eatland
-        run: flutter build apk --debug
-      - name: Verify Telegram shell and build
-        if: ${{ !cancelled() && steps.kotlin_sdk.outcome == 'success' }}
+      - id: graph
+        run: python3 scripts/ci/transfer.py seal pub "$RUNNER_TEMP/pub"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pub-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pub
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Select verified inputs for cache
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        run: |
+          python3 scripts/ci/cache_inputs.py "$GITHUB_JOB" save
+          du -sb "$RUNNER_TEMP/archives"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        with:
+          key: ${{ steps.prepare.outputs.key }}
+          path: ${{ runner.temp }}/archives
+
+  telegram:
+    needs: public-tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      graph: ${{ steps.graph.outputs.digest }}
+    env:
+      EATLAND_JAVA_ONLY: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: prepare
+        uses: ./.github/actions/prepare
+        with:
+          sdk: ${{ needs.public-tree.outputs.sdk }}
+      - name: Compile SDK, test contracts, build Telegram, check startup and resolve graph
         working-directory: apps/telegram
         run: |
-          ./gradlew --no-daemon --dependency-verification strict check build
-          ./gradlew --no-daemon --dependency-verification strict run --args=--check
-      - name: Check resolved dependency boundaries and advisories
-        if: ${{ !cancelled() && steps.flutter_android.outcome == 'success' && steps.kotlin_sdk.outcome == 'success' }}
+          ./gradlew --no-daemon --version | tee "$RUNNER_TEMP/telegram-version.txt"
+          grep -Fx 'Gradle 8.14.4' "$RUNNER_TEMP/telegram-version.txt"
+          mkdir "$RUNNER_TEMP/telegram"
+          EATLAND_GRAPH_OUTPUT="$RUNNER_TEMP/telegram/telegram-dependencies.json" \
+            ./gradlew --no-daemon --no-build-cache --dependency-verification strict \
+            -I "$GITHUB_WORKSPACE/scripts/ci/dependencies.init.gradle" \
+            :sdk:check check build run --args=--check eatlandResolvedDependencies
+      - id: graph
+        run: python3 scripts/ci/transfer.py seal telegram "$RUNNER_TEMP/telegram"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: telegram-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/telegram
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Select verified inputs for cache
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        run: |
+          python3 scripts/ci/cache_inputs.py "$GITHUB_JOB" save
+          du -sb "$RUNNER_TEMP/archives"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        with:
+          key: ${{ steps.prepare.outputs.key }}
+          path: ${{ runner.temp }}/archives
+
+  runtime:
+    needs: public-tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      received: ${{ steps.device.outputs.received }}
+    env:
+      EATLAND_JAVA_ONLY: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check host acceleration
+        run: scripts/ci/android-runtime-tools.sh preflight
+      - run: scripts/ci/environment.sh
+      - run: scripts/ci/android-tools.sh
+      - name: Install checked emulator, adb and system image
+        run: scripts/ci/android-runtime-tools.sh install
+      - name: Cold boot, verify producer APK, install and observe UI
+        id: device
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/android-runtime.sh
+      - name: Hash the runtime evidence
+        if: ${{ always() }}
+        run: |
+          if [ -d "$RUNNER_TEMP/eatland-runtime-evidence" ]; then
+            cd "$RUNNER_TEMP/eatland-runtime-evidence"
+            find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          fi
+      - name: Upload bounded runtime evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-runtime-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/eatland-runtime-evidence
+          if-no-files-found: error
+          retention-days: 7
+
+  audit:
+    needs: [web, telegram, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: android-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/graphs/android
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: telegram-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/graphs/telegram
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pub-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/graphs/pub
+      - name: Verify graph provenance and inventory then query live OSV
+        env:
+          ANDROID_GRAPH: ${{ needs.android.outputs.graph }}
+          TELEGRAM_GRAPH: ${{ needs.telegram.outputs.graph }}
+          PUB_GRAPH: ${{ needs.web.outputs.graph }}
         run: scripts/ci/strict-audit.sh
       - name: Hash the dependency evidence
         if: ${{ always() }}
@@ -135,8 +342,23 @@ jobs:
         with:
           name: dependency-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/eatland-dependency-evidence
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
-      - name: Record Android runtime scope
-        if: ${{ !cancelled() && steps.flutter_android.outcome == 'success' }}
-        run: echo 'The debug APK was built. Android runtime is verified separately by the manual smoke workflow for the same SHA.'
+
+  complete:
+    if: always()
+    needs: [public-tree, android, web, telegram, runtime, audit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Reject incomplete dependencies before checkout
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'length == 6 and all(. == "success")' <<< "$RESULTS"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require all jobs and identical APK manifests
+        env:
+          REQUIRED_JOBS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/gate.py

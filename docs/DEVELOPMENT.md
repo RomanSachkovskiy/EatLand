@@ -80,23 +80,23 @@ GitHub documents Android SDK hardware acceleration on standard hosted Linux
 runners. The hosted check verifies `/dev/kvm` access and runs
 `emulator -accel-check` before starting an AVD. [Runner support](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [Android emulator acceleration](https://developer.android.com/studio/run/emulator-acceleration)
 
-After publication and approval, dispatch **EatLand Android runtime smoke**
-on `main` with `expected_sha` equal to the full SHA checked by strict CI.
-The workflow uses standard `ubuntu-24.04` runners and a 30-minute job limit.
-It downloads Google Emulator 37.3.10, platform-tools 37.0.3 and AOSP API 36
-`default;x86_64` revision 2. Google supplies SHA-1 for these three archives
-in its metadata. The job checks each published checksum before extraction
-and reports the observed SHA-256. The Flutter and Android build inputs
-retain their reviewed SHA-256 pins. [SDK metadata](https://dl.google.com/android/repository/repository2-1.xml) · [System-image metadata](https://dl.google.com/android/repository/sys-img/android/sys-img2-1.xml)
+The combined **EatLand checks** workflow handles pushes, PRs and benchmark
+dispatches. Its runtime job boots an isolated device concurrently with APK
+compilation. Use the same signed main SHA for each profile. Record run IDs,
+attempts and cache state as described in [CI performance](CI_PERFORMANCE.md).
+The runtime verifies Google SHA-1 and independently recorded archive SHA-256
+for Emulator 37.3.10, platform-tools 37.0.3 and AOSP API 36
+`default;x86_64` revision 2 before extraction.
+[SDK metadata](https://dl.google.com/android/repository/repository2-1.xml) · [System-image metadata](https://dl.google.com/android/repository/sys-img/android/sys-img2-1.xml)
 
-The scenario builds a debug APK with an empty backend origin, then checks
+The scenario consumes the current run’s one-day debug APK with an empty backend origin, then checks
 boot, installation, package and activity, visible Flutter UI and unavailable
 backend text through the Android UI hierarchy. It observes the app for 15
 seconds and checks for crash and ANR. The arch, runner image, tools, KVM
 result, APK hash, assertion results, bounded logcat counts and cleanup
 outcome are recorded in the seven-day evidence artifact. Verify its
 `SHA256SUMS` and exact SHA/TREE. The job uses synthetic local inputs and
-uploads neither the APK nor raw logs. A missing usable KVM capability
+keeps raw logs outside the evidence archive. A missing usable KVM capability
 records `BLOCKED` and leaves the job unsuccessful. A debug build and an
 emulator run are separate results.
 

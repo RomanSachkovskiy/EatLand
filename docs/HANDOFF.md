@@ -3,11 +3,12 @@
 ## Current stage
 
 - Public repository is `RomanSachkovskiy/EatLand`.
-- INFRA-01 remains open for additional verification and owner acceptance.
-- Reviewed TIP is `31a94979cea700722497b72f2a2ddb25ec0f8ad0`.
-- Reviewed TREE is `f1e8fbf8a0f51645d91618a9a77c3ade7c55f038`.
-- GitHub Actions run `49729892958` verified that published tree.
-- The eight-commit reviewed history is linear and SSH signed.
+- INFRA-01 has an independent technical recommendation. Formal acceptance is pending.
+- INFRA-01.1 optimizes full CI. Its staged changes await fresh measurements.
+- Reviewed TIP is `f4fed2618f9b36799592b7cfa9125a7d90bb33be`.
+- Reviewed TREE is `ef6170093d1f9b916e5c81b775dc0ce64c06b363`.
+- GitHub Actions runs `49900923118` and `49900971080` verified that published tree.
+- The eleven-commit reviewed history is linear and SSH signed.
 - Use current remote refs and index state at session start.
 - New candidates need local checks and a fresh CI result after publication.
 
@@ -17,14 +18,14 @@
 - Both SDK generations were compared, built and checked.
 - Flutter formatting, analysis and tests passed.
 - Web built and Chromium smoke passed at 390 and 1280 pixels.
-- Android debug APK assembled. Runtime on an emulator or device is untested.
+- Android debug APK built and eight runtime assertions passed on API 36 x86_64.
 - Telegram JVM build, tests and offline `--check` passed.
 - OSV checked 149 resolved versions with zero findings for that run.
 - All 18 infrastructure tests passed on the reviewed hosted run.
-- The additional candidate adds a manual Android runtime workflow.
-- Run the smoke workflow for the same SHA as the new strict checks after approved publication.
-- The candidate audit compares live dependency coordinates to the reviewed inventory.
-- Read the additional report for local results and remaining hosted checks.
+- R01–R18 passed on the same SHA.
+- The combined workflow runs Android smoke and fresh graph audit before its final gate.
+- Use fresh dispatches for cold and normal samples, with full checks each time.
+- Compare runs using `scripts/ci/measure.py` and [CI performance](CI_PERFORMANCE.md).
 
 ## Git and CI
 
@@ -47,7 +48,7 @@
 - Before the first release, review the concrete storage adapter and notices.
 - Production artifact deletion requires separate owner authorization.
 - Dependency bootstrap, runtime and audit evidence artifacts expire after seven days.
-- Main has no configured rulesets at the reviewed state. The proposal awaits approval.
+- Active Ruleset 29729438 protects main. Direct signed fast-forward pushes succeeded.
 
 ## Boundaries
 
@@ -62,7 +63,7 @@
 ## Reading order
 
 1. `AGENTS.md` and this handoff.
-2. `docs/evidence/infra-01/ADDITIONAL_VERIFICATION.md` and `MATRIX.md`.
-3. `docs/DEVELOPMENT.md` for setup, checks and Android runtime dispatch.
+2. `docs/evidence/infra-01/MATRIX.md` and `docs/CI_PERFORMANCE.md`.
+3. `docs/DEVELOPMENT.md` for setup, checks and Android runtime.
 4. `docs/RELEASE_RETENTION.md` and `docs/THIRD_PARTY_NOTICES.md` before release work.
 5. `docs/API_IMPORT.md` and `docs/SECURITY.md` for contract and Git operations.

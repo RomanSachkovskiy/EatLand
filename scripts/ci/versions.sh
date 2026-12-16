@@ -11,7 +11,9 @@ grep -Ex 'Pkg.Revision[[:space:]]*=[[:space:]]*36\.0\.0' "$ANDROID_HOME/build-to
 (cd apps/eatland/android && ./gradlew --no-daemon --version) |
   tee "$RUNNER_TEMP/eatland-android-gradle-version.txt"
 grep -Fx 'Gradle 9.3.1' "$RUNNER_TEMP/eatland-android-gradle-version.txt"
+if [ "${GITHUB_JOB:-}" != android ]; then
 (cd apps/telegram && ./gradlew --no-daemon --version) |
   tee "$RUNNER_TEMP/eatland-telegram-gradle-version.txt"
 grep -Fx 'Gradle 8.14.4' "$RUNNER_TEMP/eatland-telegram-gradle-version.txt"
+fi
 flutter doctor -v

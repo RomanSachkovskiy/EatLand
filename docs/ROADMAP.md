@@ -2,9 +2,9 @@
 
 INFRA-01 establishes Android and Web build infrastructure, the Telegram JVM
 process, the public API projection and client SDKs. Product development follows
-the separate project roadmap and acceptance gates. The reviewed INFRA-01
-baseline has passed strict CI. Independent acceptance remains open. See
-[verified evidence](evidence/infra-01/FINAL_VERIFICATION.md).
+the separate project roadmap and acceptance gates. The reviewed INFRA-01 baseline passed strict CI and Android runtime.
+Formal acceptance belongs to the owner. INFRA-01.1 is a performance adjustment
+within this milestone. [Measurement plan](CI_PERFORMANCE.md)
 
 Retain these client design directions for the product work:
 

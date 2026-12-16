@@ -8,7 +8,9 @@ export ANDROID_AVD_HOME="$temporary/avd"
 mkdir "$ANDROID_AVD_HOME"
 package=eatland.client
 serial=emulator-5554
-apk=apps/eatland/build/app/outputs/flutter-apk/app-debug.apk
+apk="$temporary/input/app-debug.apk"
+api_token=${GH_TOKEN:?}
+unset GH_TOKEN
 adb="$ANDROID_HOME/platform-tools/adb"
 emulator="$ANDROID_HOME/emulator/emulator"
 pid=
@@ -16,6 +18,7 @@ stage=apk
 checks=0
 mark() {
   printf '%s\tPASS\n' "$1" >> "$evidence/checks.tsv"
+  echo "Android $1 passed at $(date -u +%T)"
   checks=$((checks + 1))
 }
 device() { timeout --kill-after=3 20 "$adb" -s "$serial" "$@"; }
@@ -52,22 +55,6 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 : > "$evidence/checks.tsv"
-sha256sum "$apk" > "$evidence/apk.sha256"
-"$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" > "$temporary/badging.txt"
-python3 - "$temporary/badging.txt" "$package" > "$evidence/apk-identity.txt" <<'PY'
-from pathlib import Path
-import re, sys
-
-data = Path(sys.argv[1]).read_text()
-package = sys.argv[2]
-assert re.search(r"^package: name='" + re.escape(package) + "'", data, re.M)
-assert re.search(r"^launchable-activity: name='" + re.escape(package + ".MainActivity") + "'", data, re.M)
-permissions = set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", data, re.M))
-assert "android.permission.INTERNET" in permissions
-assert permissions <= {"android.permission.INTERNET", package + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}, sorted(permissions)
-print(package, package + ".MainActivity", *sorted(permissions), sep="\n")
-PY
-mark apk-identity-and-permissions
 stage=avd
 printf 'no\n' | timeout 30 "$ANDROID_HOME/cmdline-tools/19.0/bin/avdmanager" create avd \
   --name eatland-smoke --package 'system-images;android-36;default;x86_64' --device pixel
@@ -91,6 +78,29 @@ while (( SECONDS < deadline )); do
 done
 if (( SECONDS >= deadline )); then echo 'Android boot timeout.' >&2; exit 124; fi
 mark android-boot-complete
+device shell svc power stayon true
+stage=transfer
+mkdir "$temporary/input"
+GH_TOKEN="$api_token" python3 scripts/ci/receive_apk.py "$temporary/input"
+unset api_token
+cp "$temporary/input/manifest.json" "$evidence/apk-manifest.json"
+stage=apk
+sha256sum "$apk" > "$evidence/apk.sha256"
+"$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" > "$temporary/badging.txt"
+python3 - "$temporary/badging.txt" "$package" > "$evidence/apk-identity.txt" <<'PY'
+from pathlib import Path
+import re, sys
+
+data = Path(sys.argv[1]).read_text()
+package = sys.argv[2]
+assert re.search(r"^package: name='" + re.escape(package) + "'", data, re.M)
+assert re.search(r"^launchable-activity: name='" + re.escape(package + ".MainActivity") + "'", data, re.M)
+permissions = set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", data, re.M))
+assert "android.permission.INTERNET" in permissions
+assert permissions <= {"android.permission.INTERNET", package + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}, sorted(permissions)
+print(package, package + ".MainActivity", *sorted(permissions), sep="\n")
+PY
+mark apk-identity-and-permissions
 stage=install
 install_code=0
 device install "$apk" > "$temporary/install.txt" || install_code=$?
@@ -100,6 +110,7 @@ grep -Fx Success "$temporary/install.txt" >> "$evidence/install.txt"
 device shell pm path "$package" | grep '^package:' >/dev/null
 mark apk-installed-with-expected-package
 stage=launch
+device shell input keyevent KEYCODE_WAKEUP
 device shell input keyevent 82
 device logcat -c
 launch_code=0

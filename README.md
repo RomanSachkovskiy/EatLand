@@ -13,8 +13,8 @@ adapter and an offline configuration check.
 
 The reviewed baseline passed strict CI for both SDKs, Flutter, Android debug
 APK, Web and Chromium smoke, Telegram and the dependency audit. Android
-runtime on an emulator or device remains untested. See the [verified baseline
-and matrix](docs/evidence/infra-01/FINAL_VERIFICATION.md) and
+runtime passed on the API 36 emulator. See the [baseline and combined CI
+procedure](docs/CI_PERFORMANCE.md) and
 [handoff](docs/HANDOFF.md). Independent acceptance remains an owner decision.
 
 ## Checks and builds

@@ -35,12 +35,13 @@ case "${1:-}" in
     trap 'rm -rf -- "$temporary"' EXIT
     root=${ANDROID_HOME:?}
     install_archive() (
-      path=$1 expected=$2 extracted=$3 destination=$4
+      path=$1 expected=$2 extracted=$3 destination=$4 sha256=$5
       filename=${path##*/}
       archive="$temporary/$filename"
       curl -fsSL --max-time 240 --retry 2 --proto '=https' --proto-redir '=https' \
         "https://dl.google.com/android/repository/$path" -o "$archive"
       printf '%s  %s\n' "$expected" "$archive" | sha1sum --check
+      printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check
       actual=$(sha256sum "$archive")
       printf '%s  %s\n' "${actual%% *}" "$filename" >> "$evidence/tool-archives.sha256"
       unzip -q "$archive" -d "$temporary/unpacked"
@@ -52,8 +53,8 @@ case "${1:-}" in
     )
     # Stable Linux archives and SHA-1 checksums published by Google SDK metadata.
     if [[ -L "$root/platform-tools" ]]; then unlink "$root/platform-tools"; fi
-    install_archive platform-tools_r37.0.3-linux.zip e1579b288a7ae4e9bc28dedec6a154d78b3c04ed platform-tools "$root/platform-tools"
-    install_archive emulator-linux_x64-16970787.zip 5f7314368fc6c05c937f6991bb4106214dc389e7 emulator "$root/emulator"
+    install_archive platform-tools_r37.0.3-linux.zip e1579b288a7ae4e9bc28dedec6a154d78b3c04ed platform-tools "$root/platform-tools" 214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1
+    install_archive emulator-linux_x64-16970787.zip 5f7314368fc6c05c937f6991bb4106214dc389e7 emulator "$root/emulator" a4405349d8a9c52136ab7861e5331dc40e85574bd91cb8889a298a2ff4c52e26
     # The verified ZIP contains the binaries. AVD Manager also needs the local SDK package record.
     if [[ ! -f "$root/emulator/package.xml" ]]; then
       cat > "$root/emulator/package.xml" <<'XML'
@@ -68,7 +69,7 @@ case "${1:-}" in
 </generic:repository>
 XML
     fi
-    install_archive sys-img/android/x86_64-36_r02.zip 829c076e8ff448a336097ae25a355b495ba36e2c x86_64 "$root/system-images/android-36/default/x86_64"
+    install_archive sys-img/android/x86_64-36_r02.zip 829c076e8ff448a336097ae25a355b495ba36e2c x86_64 "$root/system-images/android-36/default/x86_64" e1b9d9fb665001ef27b16e57d8762a2d54aec6bff617e17506edb8676667b9da
     grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*2(\.0(\.0)?)?[[:space:]]*$' "$root/system-images/android-36/default/x86_64/source.properties"
     timeout 30 "$root/cmdline-tools/19.0/bin/sdkmanager" --sdk_root="$root" --list_installed \
       > "$temporary/installed.txt"
