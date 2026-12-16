@@ -54,8 +54,26 @@ case "${1:-}" in
     if [[ -L "$root/platform-tools" ]]; then unlink "$root/platform-tools"; fi
     install_archive platform-tools_r37.0.3-linux.zip e1579b288a7ae4e9bc28dedec6a154d78b3c04ed platform-tools "$root/platform-tools"
     install_archive emulator-linux_x64-16970787.zip 5f7314368fc6c05c937f6991bb4106214dc389e7 emulator "$root/emulator"
+    # The verified ZIP contains the binaries. AVD Manager also needs the local SDK package record.
+    if [[ ! -f "$root/emulator/package.xml" ]]; then
+      cat > "$root/emulator/package.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<generic:repository xmlns:generic="http://schemas.android.com/repository/android/generic/01"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <localPackage path="emulator" obsolete="false">
+    <type-details xsi:type="generic:genericDetailsType"/>
+    <revision><major>37</major><minor>3</minor><micro>10</micro></revision>
+    <display-name>Android Emulator</display-name>
+  </localPackage>
+</generic:repository>
+XML
+    fi
     install_archive sys-img/android/x86_64-36_r02.zip 829c076e8ff448a336097ae25a355b495ba36e2c x86_64 "$root/system-images/android-36/default/x86_64"
     grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*2(\.0(\.0)?)?[[:space:]]*$' "$root/system-images/android-36/default/x86_64/source.properties"
+    timeout 30 "$root/cmdline-tools/19.0/bin/sdkmanager" --sdk_root="$root" --list_installed \
+      > "$temporary/installed.txt"
+    grep -E '^[[:space:]]*emulator[[:space:]]*\|[[:space:]]*37\.3\.10[[:space:]]*\|' \
+      "$temporary/installed.txt" > "$evidence/sdk-emulator-package.txt"
     {
       "$root/platform-tools/adb" version | sed -n '1,2p'
       "$root/emulator/emulator" -version | sed -n '1p'
