@@ -15,4 +15,4 @@
    the evidence input manifest to the final executable inputs.
 7. Record independent findings and obtain the owner's acceptance decision.
 
-See [evidence](evidence/infra-01/CI_READY.md) for the current gate status.
+See [final verification](evidence/infra-01/FINAL_VERIFICATION.md) for the current gate status.

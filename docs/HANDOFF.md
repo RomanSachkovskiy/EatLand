@@ -2,53 +2,47 @@
 
 ## Current stage
 
-- INFRA-01 is in progress.
 - Public repository is `RomanSachkovskiy/EatLand`.
-- The initial checkout was on unborn `work`.
-- GitHub and Git both confirmed that the remote was empty before implementation.
-- Recheck remote and index state at session start.
-- First publication requires an approved signed root and separate push approval.
-- The approved distribution channel for the contract is the owner.
+- INFRA-01 has a green strict CI baseline and awaits formal acceptance.
+- Reviewed TIP is `1545b56e68c5b887f003140bdb19f5e3b815c76e`.
+- Reviewed TREE is `4c86a5faf6ff819b86f9d2153d2527ba933fbc1f`.
+- GitHub Actions run `49565086723` verified that published tree.
+- The seven-commit reviewed history is linear and SSH signed.
+- Use current remote refs and index state at session start.
+- New candidates need local checks and a fresh CI result after publication.
 
-## Changes in this checkout
+## Verified baseline
 
-- Independent helper for Personal Signing v2, with a bootstrap digest.
-- Synthetic root and successor signing tests use temporary local remotes.
-- Public API transfer verification and two-run SDK generator.
-- Shared Flutter Android/Web shell and isolated Telegram JVM project.
-- Pinned Gradle wrappers, initial CI workflow and public-tree scan.
-- Public project documentation and evidence tracking.
+- The approved five-file OpenAPI 1.0.0 transfer is byte-for-byte verified.
+- Both SDK generations were compared, built and checked.
+- Flutter formatting, analysis and tests passed.
+- Web built and Chromium smoke passed at 390 and 1280 pixels.
+- Android debug APK assembled. Runtime on an emulator or device is untested.
+- Telegram JVM build, tests and offline `--check` passed.
+- OSV checked 149 resolved versions with zero findings for that run.
+- Verify dependency and toolchain changes against the exact published inputs.
 
-## Contract and client checks
+## Git and CI
 
-- The approved five-file OpenAPI 1.0.0 transfer is imported byte for byte.
-- Read `docs/API_IMPORT.md` for the immutable ZIP and manifest checks.
-- Review new contract versions against the independent trust record.
-- Run the same verified generator twice and compare the SDK output.
-- Build the generated SDKs and run current client tests against the transferred
-  fixtures in GitHub Actions without personal signing bindings.
+- Use the existing EatLand Personal Signing v2 helper and key.
+- Author and committer use the approved local EatLand identity.
+- Submit BASE, TREE, checks and title for separate commit approval.
+- Recheck remote BASE and TREE before signing.
+- Verify TIP, TREE, parent, message, identity and SSH signature.
+- Present TIP and wait for separate approval to push.
+- After push, verify remote main, GitHub Verified and the CI result for TIP.
+- Run setup, SDK generation, heavy tests and builds on GitHub-hosted runners.
+- Use the separate lock bootstrap only when updating reviewed locks.
 
-## Build gate
+## Release gate
 
-- Run tool setup and all heavyweight checks on GitHub-hosted runners.
-- Confirm SDK archives, exact tool versions and compatibility.
-- Run the manual bootstrap on signed main and review its lock artifacts.
-- Run the Flutter, Kotlin, Android, Web and SDK checks in README.
-- Use isolated synthetic data for smoke and negative tests.
-- Record Android APK and Android runtime outcomes separately.
-- Check actual dependency graphs, third-party notices and vulnerabilities.
-
-## Signing and publication
-
-- Use only the existing EatLand key and approved identity.
-- Install a reviewed helper outside the repository before signing.
-- Bootstrap identity only inside the confirmed EatLand repository.
-- Do the separately authorized message signature check.
-- Report BASE, TREE, checks and proposed title before commit approval.
-- Recheck remote BASE and TREE before the one signed commit.
-- Verify TIP, TREE, parents, message, identity and signature.
-- Present TIP and wait for a separate push approval.
-- Verify remote main, GitHub Verified and the actual CI outcome after push.
+- Android, Web and Telegram each have an independent limit of five accepted builds.
+- Active, pinned and required rollback versions count and are protected.
+- Apply deterministic selection and refuse uncertain deletions.
+- Before the first release, review the concrete storage adapter and notices.
+- Production artifact deletion requires separate owner authorization.
+- Dependency bootstrap artifacts expire after seven days and remain temporary.
+- Main has no configured rulesets at the reviewed state. The proposal awaits approval.
 
 ## Boundaries
 
@@ -57,12 +51,12 @@
 - Product planning, live Telegram integration and payments are later work.
 - No production release is part of INFRA-01.
 - Vault environment isolation and one-time approval strengthening are due before P17.
-- License and ruleset decisions belong to the owner.
+- Source licence and formal acceptance decisions belong to the owner.
 
 ## Reading order
 
 1. `AGENTS.md` and this handoff.
-2. `docs/API_IMPORT.md` when the package arrives.
-3. `docs/DEVELOPMENT.md` for setup and checks.
-4. `docs/SECURITY.md` before working with Git signing.
-5. `docs/evidence/infra-01/CI_READY.md` for current verification status.
+2. `docs/evidence/infra-01/FINAL_VERIFICATION.md` and its matrix.
+3. `docs/DEVELOPMENT.md` for setup, checks and Android runtime feasibility.
+4. `docs/RELEASE_RETENTION.md` and `docs/THIRD_PARTY_NOTICES.md` before release work.
+5. `docs/API_IMPORT.md` and `docs/SECURITY.md` for contract and Git operations.

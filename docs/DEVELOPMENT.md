@@ -24,9 +24,9 @@ Telegram uses its independent wrapper. Android ZIP names and published checksums
 repository. Strict CI also verifies the separately reviewed SHA-256 for each
 Android ZIP. Hosted adb is used for discovery only.
 
-## Initial dependency resolution
+## Dependency bootstrap and updates
 
-1. After the separately approved signed root push, open **Actions → EatLand
+1. For a toolchain or dependency update that needs new locks, open **Actions → EatLand
    dependency bootstrap → Run workflow** on `main` and select `inspect`.
    Confirm the actual run SHA and review the Flutter release record and its
    SHA-256 against the official archive metadata.
@@ -43,7 +43,7 @@ Android ZIP. Hosted adb is used for discovery only.
    repository and the approved local SDK path. Keep the two separate pub locks.
 4. Configure the approved public SSH key as the repository variable
    `EATLAND_SIGNING_PUBKEY` under **Settings → Secrets and variables →
-   Actions → Variables** before the first push. Commit the reviewed public
+   Actions → Variables** when configuring signature verification. Commit the reviewed public
    Flutter and Android archive SHA-256 values with the strict CI inputs. The
    strict workflow independently checks these pins before unpacking.
 5. Present the reviewed lockfiles and verification XML in a separate signed
@@ -64,9 +64,29 @@ The browser smoke uses loopback with two viewports. Android
 debug APK and actual runtime launch are separate checks. Treat all Web output as
 public. The workflow retains no runnable binaries.
 
-The dependency audit uses OSV for the resolved Maven client/SDK graph and pub
-versions, including the Dart SDK build profile. Record the source, date and
-result in evidence. A failed query is incomplete, and an advisory match fails
-the audit. Review resolved third-party licences and notices before acceptance.
-Gradle Wrapper files include their upstream notices. The EatLand source
-licence awaits a decision from the owner.
+The [reviewed baseline](evidence/infra-01/FINAL_VERIFICATION.md) records the
+actual dependency audit and its limitations. The [third-party notice
+inventory](THIRD_PARTY_NOTICES.md) covers the locked client graph. Verify
+the exact materials shipped before releasing a binary.
+
+## Android runtime smoke
+
+GitHub documents hardware acceleration for Android SDK tools on standard
+Linux hosted runners. The reviewed Ubuntu 24.04 image lists the Android
+SDK and platform-tools. The reviewed workflow installed what it needed for
+a debug APK. The workflow did not configure or start an emulator or test a
+real device. [GitHub-hosted runner support](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+
+For an authorized emulator run, use standard `ubuntu-24.04` and check that
+the runner exposes accessible `/dev/kvm`. Install reviewed emulator and
+x86_64 system-image versions. Boot a temporary AVD with a bounded timeout,
+verify acceleration and `sys.boot_completed`, install the debug APK and
+launch the activity. Assert the visible shell and its backend-unavailable
+state with synthetic data. Report actual boot, install and app outcomes.
+An APK alone does not establish runtime success.
+
+## Release path
+
+The first production release for each component is gated by the
+[release storage adapter review](RELEASE_RETENTION.md) and the
+[notice requirements for its exact payload](THIRD_PARTY_NOTICES.md).

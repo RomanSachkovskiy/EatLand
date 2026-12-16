@@ -38,3 +38,18 @@ Clients use the public API and have no direct database access.
   checks run on GitHub-hosted runners without signing bindings.
   The bundle remains accessible to processes with access to the original
   environment or memory. Keep it out of arguments, logs, artifacts and CI.
+
+## Release storage
+
+- Retain at most five successful, accepted versions **per component**.
+  Android, Web and Telegram have independent limits. Active, pinned and
+  required rollback versions count towards the limit and are protected.
+- Before accepting a sixth, choose the oldest safe, unprotected build of that
+  component by successful completion time and stable ID. Block acceptance if
+  no safe candidate exists. Keep temporary and failed builds outside the
+  accepted set. Protect unknown artifacts, other components, Git history and
+  audit and CI evidence from deletion.
+- Apply the provenance, protection, serialization, atomic registry and
+  recovery rules in `docs/RELEASE_RETENTION.md`. Pass the first-release gate
+  for the concrete adapter and obtain separate owner authorization before
+  enabling deletion.

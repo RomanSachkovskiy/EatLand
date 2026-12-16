@@ -9,8 +9,13 @@ the infrastructure milestone.
 
 The approved OpenAPI 1.0.0 transfer is imported. Flutter uses the generated
 SDK for the public provider-availability probe. Telegram has a generated-SDK
-adapter and an offline configuration check. The integrations and toolchain
-still require a clean execution and lockfile review. See [handoff](docs/HANDOFF.md).
+adapter and an offline configuration check.
+
+The reviewed baseline passed strict CI for both SDKs, Flutter, Android debug
+APK, Web and Chromium smoke, Telegram and the dependency audit. Android
+runtime on an emulator or device remains untested. See the [verified baseline
+and matrix](docs/evidence/infra-01/FINAL_VERIFICATION.md) and
+[handoff](docs/HANDOFF.md). Independent acceptance remains an owner decision.
 
 ## Checks and builds
 
@@ -38,3 +43,12 @@ no bot token.
 Git signing uses the independently reviewed helper and separate owner approvals
 for each commit and push. See [security](docs/SECURITY.md). The project licence
 is pending an owner decision. Public visibility alone grants no project licence.
+
+## Release retention
+
+Android, Web and Telegram each have a separate limit of five accepted
+successful release builds. Active, pinned and required rollback builds count
+towards that limit. The [release storage policy](docs/RELEASE_RETENTION.md)
+defines how the first storage adapter must enforce it. See
+[third-party notices](docs/THIRD_PARTY_NOTICES.md) for licence and
+redistribution requirements.
