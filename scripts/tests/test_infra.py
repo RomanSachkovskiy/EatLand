@@ -141,6 +141,7 @@ class SigningTests(unittest.TestCase):
         ).split()[1]
         cls.bundle = ".".join(base64.b64encode(value).decode()
                               for value in (path.read_bytes(), b"synthetic-only"))
+        path.unlink()
 
     @classmethod
     def tearDownClass(cls):
@@ -148,8 +149,8 @@ class SigningTests(unittest.TestCase):
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
+        self.addCleanup(self.clean_directory)
         self.remote = self.directory / "remote.git"
         self.repo = self.directory / "repo"
         self.work = self.directory / "work"
@@ -171,10 +172,28 @@ class SigningTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.execute("init")
 
+    def clean_directory(self):
+        self.temp.cleanup()
+        self.assertFalse(self.directory.exists())
+
     def execute(self, action, **kwargs):
         from argparse import Namespace
 
-        signing.execute(Namespace(action=action, **kwargs), self.trust, self.work, self.bundle)
+        agents = []
+        popen = subprocess.Popen
+
+        def track_agent(command, *args, **options):
+            process = popen(command, *args, **options)
+            if command[0] == "ssh-agent":
+                agents.append(process)
+            return process
+
+        try:
+            with patch.object(subprocess, "Popen", side_effect=track_agent):
+                signing.execute(Namespace(action=action, **kwargs), self.trust, self.work, self.bundle)
+        finally:
+            self.assertTrue(all(process.poll() is not None for process in agents))
+            self.assertFalse((self.work / "agent").exists())
 
     def tree(self, content="one"):
         Path("test.txt").write_text(content)
@@ -226,6 +245,7 @@ class SigningTests(unittest.TestCase):
                         "-f", str(path)], check=True)
         self.bundle = ".".join(base64.b64encode(value).decode() for value in
                                (path.read_bytes(), b"synthetic-only"))
+        path.unlink()
         with self.assertRaisesRegex(signing.Rejected, "bundle key differs"):
             self.execute("check")
         self.assertFalse((self.work / "agent").exists())

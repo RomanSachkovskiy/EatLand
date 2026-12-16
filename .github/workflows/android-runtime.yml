@@ -1,0 +1,70 @@
+name: EatLand Android runtime smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact signed main SHA to build and run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    if: github.repository == 'RomanSachkovskiy/EatLand' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      EATLAND_FLUTTER_ARCHIVE_SHA256: '2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce'
+      EATLAND_ANDROID_ARCHIVE_SHA256: |
+        37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e  platform-36_r02.zip
+        5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b  build-tools_r36_linux.zip
+        7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  commandlinetools-linux-13114758_latest.zip
+      EATLAND_REQUIRE_ANDROID_SHA256: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact public checkout
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EATLAND_SIGNING_PUBKEY: ${{ vars.EATLAND_SIGNING_PUBKEY }}
+        run: |
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/check_history.py --before 0000000000000000000000000000000000000000 --after "$GITHUB_SHA"
+          python3 scripts/check_public.py
+          python3 scripts/check_contract.py contracts/1.0.0
+      - name: Check host acceleration
+        run: scripts/ci/android-runtime-tools.sh preflight
+      - run: scripts/ci/environment.sh
+      - run: scripts/ci/android-tools.sh
+      - name: Install checked emulator, adb and system image
+        run: scripts/ci/android-runtime-tools.sh install
+      - run: scripts/generate-sdks
+      - run: scripts/check-sdk-builds dart
+      - name: Build a debug APK with an empty backend origin
+        working-directory: apps/eatland
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build apk --debug --dart-define=EATLAND_API_ORIGIN=
+      - name: Run Android runtime assertions
+        run: scripts/ci/android-runtime.sh
+      - name: Hash the runtime evidence
+        if: ${{ always() }}
+        run: |
+          if [ -d "$RUNNER_TEMP/eatland-runtime-evidence" ]; then
+            cd "$RUNNER_TEMP/eatland-runtime-evidence"
+            find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          fi
+      - name: Upload bounded runtime evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-runtime-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/eatland-runtime-evidence
+          if-no-files-found: warn
+          retention-days: 7

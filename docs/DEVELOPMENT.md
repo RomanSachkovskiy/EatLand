@@ -62,28 +62,43 @@ OpenAPI 1.0.0 client. Problem
 Details remains a generated model, and the full Dart analyzer runs on the SDK.
 The browser smoke uses loopback with two viewports. Android
 debug APK and actual runtime launch are separate checks. Treat all Web output as
-public. The workflow retains no runnable binaries.
+public. The workflows retain bounded test evidence for seven days.
 
 The [reviewed baseline](evidence/infra-01/FINAL_VERIFICATION.md) records the
 actual dependency audit and its limitations. The [third-party notice
 inventory](THIRD_PARTY_NOTICES.md) covers the locked client graph. Verify
-the exact materials shipped before releasing a binary.
+the exact materials shipped before releasing a binary. Strict CI compares
+the exact resolved Pub and Maven coordinate sets with the reviewed inventory.
+Inspect the audit artifact for queried coordinates, response counts, time,
+advisory IDs and incomplete responses. Check its `SHA256SUMS` and confirm
+the attached provenance matches the run. Advisory results describe the
+queried versions at the recorded audit time.
 
 ## Android runtime smoke
 
-GitHub documents hardware acceleration for Android SDK tools on standard
-Linux hosted runners. The reviewed Ubuntu 24.04 image lists the Android
-SDK and platform-tools. The reviewed workflow installed what it needed for
-a debug APK. The workflow did not configure or start an emulator or test a
-real device. [GitHub-hosted runner support](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+GitHub documents Android SDK hardware acceleration on standard hosted Linux
+runners. The hosted check verifies `/dev/kvm` access and runs
+`emulator -accel-check` before starting an AVD. [Runner support](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [Android emulator acceleration](https://developer.android.com/studio/run/emulator-acceleration)
 
-For an authorized emulator run, use standard `ubuntu-24.04` and check that
-the runner exposes accessible `/dev/kvm`. Install reviewed emulator and
-x86_64 system-image versions. Boot a temporary AVD with a bounded timeout,
-verify acceleration and `sys.boot_completed`, install the debug APK and
-launch the activity. Assert the visible shell and its backend-unavailable
-state with synthetic data. Report actual boot, install and app outcomes.
-An APK alone does not establish runtime success.
+After publication and approval, dispatch **EatLand Android runtime smoke**
+on `main` with `expected_sha` equal to the full SHA checked by strict CI.
+The workflow uses standard `ubuntu-24.04` runners and a 30-minute job limit.
+It downloads Google Emulator 37.3.10, platform-tools 37.0.3 and AOSP API 36
+`default;x86_64` revision 2. Google supplies SHA-1 for these three archives
+in its metadata. The job checks each published checksum before extraction
+and reports the observed SHA-256. The Flutter and Android build inputs
+retain their reviewed SHA-256 pins. [SDK metadata](https://dl.google.com/android/repository/repository2-1.xml) · [System-image metadata](https://dl.google.com/android/repository/sys-img/android/sys-img2-1.xml)
+
+The scenario builds a debug APK with an empty backend origin, then checks
+boot, installation, package and activity, visible Flutter UI and unavailable
+backend text through the Android UI hierarchy. It observes the app for 15
+seconds and checks for crash and ANR. The arch, runner image, tools, KVM
+result, APK hash, assertion results, bounded logcat counts and cleanup
+outcome are recorded in the seven-day evidence artifact. Verify its
+`SHA256SUMS` and exact SHA/TREE. The job uses synthetic local inputs and
+uploads neither the APK nor raw logs. A missing usable KVM capability
+records `BLOCKED` and leaves the job unsuccessful. A debug build and an
+emulator run are separate results.
 
 ## Release path
 

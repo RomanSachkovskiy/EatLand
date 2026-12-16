@@ -18,7 +18,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: python3 scripts/check_public.py
-      - run: python3 -m unittest discover -s scripts/tests -v
+      - name: Run 18 infrastructure tests with synthetic signing keys
+        env:
+          EATLAND_SIGNING_BUNDLE_V1: ''
+          MOON_SIGNING_BUNDLE_V1: ''
+        run: env -u EATLAND_SIGNING_BUNDLE_V1 -u MOON_SIGNING_BUNDLE_V1 python3 -m unittest discover -s scripts/tests -v
+      - run: python3 scripts/verification/retention_scenarios.py
       - name: Verify the owner history
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
@@ -117,6 +122,21 @@ jobs:
       - name: Check resolved dependency boundaries and advisories
         if: ${{ !cancelled() && steps.flutter_android.outcome == 'success' && steps.kotlin_sdk.outcome == 'success' }}
         run: scripts/ci/strict-audit.sh
+      - name: Hash the dependency evidence
+        if: ${{ always() }}
+        run: |
+          if [ -d "$RUNNER_TEMP/eatland-dependency-evidence" ]; then
+            cd "$RUNNER_TEMP/eatland-dependency-evidence"
+            find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          fi
+      - name: Upload bounded dependency evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dependency-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/eatland-dependency-evidence
+          if-no-files-found: warn
+          retention-days: 7
       - name: Record Android runtime scope
         if: ${{ !cancelled() && steps.flutter_android.outcome == 'success' }}
-        run: echo 'The debug APK was built. Android on-device runtime smoke was not run.'
+        run: echo 'The debug APK was built. Android runtime is verified separately by the manual smoke workflow for the same SHA.'
