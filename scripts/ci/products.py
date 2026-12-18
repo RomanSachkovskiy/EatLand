@@ -10,6 +10,7 @@ import subprocess
 import sys
 import zipfile
 
+from engine_reference import android_reference, read_web_index
 from transfer import context, digest, read_json
 
 ABIS = {"armeabi-v7a", "arm64-v8a", "x86_64"}
@@ -24,13 +25,16 @@ CREDENTIAL_MARKERS = {
 }
 
 
-def check_content(data, location="payload"):
+def check_content(data, location="payload", engine=None):
     safe_location = "".join(char if char in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/_.-!"
                             else "?" for char in location[:180])
     if any(pattern.search(location.encode("utf-8", errors="replace")) for pattern in CREDENTIAL_MARKERS.values()):
         safe_location = "<redacted path>"
     for rule, pattern in CREDENTIAL_MARKERS.items():
         if pattern.search(data):
+            if rule == "telegram-bot-token" and engine is not None and engine(location, data):
+                print(f"Verified Flutter engine bytes for {safe_location} (Telegram pattern)")
+                continue
             raise ValueError(f"Possible credential in product ({rule}, entry {safe_location})")
 
 
@@ -94,7 +98,7 @@ def android_tools(path, sdk, keystore, native_methods):
     print("Android manifest, debug certificate and ZIP alignment verified")
 
 
-def inspect_apk(path, expected, sdk=None, keystore=None, compressed=False):
+def inspect_apk(path, expected, sdk=None, keystore=None, compressed=False, engine=None):
     packed, raw = Counter(), Counter()
     engines = set()
     native_methods = set()
@@ -111,7 +115,7 @@ def inspect_apk(path, expected, sdk=None, keystore=None, compressed=False):
             if any(part in {"", ".", ".."} for part in parts) or "\\" in name:
                 raise ValueError("Invalid APK path")
             data = apk.read(entry)
-            check_content(data, name)
+            check_content(data, name, engine)
             group = name.split("/")[0]
             if parts[0] == "lib" and not entry.is_dir():
                 if len(parts) != 3 or parts[1] not in expected or not parts[2].endswith(".so"):
@@ -148,7 +152,7 @@ def inspect_apk(path, expected, sdk=None, keystore=None, compressed=False):
     return size
 
 
-def inventory(root):
+def inventory(root, engine=None):
     files = {}
     for path in sorted(root.rglob("*")):
         if path.is_symlink() or path.suffix in {".pem", ".key", ".jks", ".keystore"} or path.name.startswith(".env"):
@@ -160,7 +164,7 @@ def inventory(root):
                     for member in jar.infolist():
                         check_content(jar.read(member), f"{name}!{member.filename}")
             else:
-                check_content(path.read_bytes(), name)
+                check_content(path.read_bytes(), name, engine)
             files[name] = dict(bytes=path.stat().st_size, sha256=digest(path))
     return files
 
@@ -199,8 +203,8 @@ def product_manifest(provenance, check, files):
     return dict(provenance, check=check, files=files, bytes=sum(item["bytes"] for item in files.values()))
 
 
-def package(kind, root):
-    files = inventory(root)
+def package(kind, root, engine=None):
+    files = inventory(root, engine)
     if {"EatLand.txt", "EatLand.json"} & files.keys():
         raise ValueError("Existing product metadata")
     check, guide = validate_payload(kind, root, files)
@@ -214,8 +218,8 @@ def package(kind, root):
         json.dump(record, out, sort_keys=True, indent=2)
 
 
-def verify_product(kind, root, provenance=None):
-    files = inventory(root)
+def verify_product(kind, root, provenance=None, engine=None):
+    files = inventory(root, engine)
     if not {"EatLand.json", "EatLand.txt"} <= files.keys():
         raise ValueError("Missing product manifest or guide")
     del files["EatLand.json"]
@@ -234,9 +238,17 @@ if __name__ == "__main__":
     if kind == "apk":
         compressed = "--require-compressed" in abi
         expected = set(abi) - {"--require-compressed"}
-        inspect_apk(Path(folder), expected or ABIS, Path(os.environ["ANDROID_HOME"]),
-                    Path.home() / ".android/debug.keystore", compressed)
-    elif abi == ["--verify"]:
-        verify_product(kind, Path(folder))
+        sdk = Path(os.environ["ANDROID_HOME"])
+        gradle_home = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle"))
+        inspect_apk(Path(folder), expected or ABIS, sdk, Path.home() / ".android/debug.keystore",
+                    compressed, android_reference(gradle_home, sdk))
     else:
-        package(kind, Path(folder))
+        engine = None
+        if kind == "web" and os.environ.get("GITHUB_JOB") == "web":
+            engine = read_web_index(Path(os.environ["RUNNER_TEMP"]) / "eatland-web-engine.json")
+        if abi == ["--verify"]:
+            verify_product(kind, Path(folder), engine=engine)
+        elif not abi:
+            package(kind, Path(folder), engine=engine)
+        else:
+            sys.exit(2)

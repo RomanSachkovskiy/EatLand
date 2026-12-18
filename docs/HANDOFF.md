@@ -4,12 +4,14 @@
 
 - Public repository is `RomanSachkovskiy/EatLand`.
 - INFRA-01 has an independent technical recommendation. Formal acceptance is pending.
-- Published main is a5e07c2e5c7edaded127ea3a96d522785e4de6ae and GitHub Verified.
-- [Run 50193108486](https://github.com/RomanSachkovskiy/EatLand/actions/runs/50193108486)
-  failed during ADB startup and Android and Web product scanning. Both builds
-  compiled. Telegram and public-tree passed. Audit was skipped.
-- The correction uses the supported ADB loopback listener and adds safe product
-  scan diagnostics. Hosted confirmation is pending. P08 has not started.
+- Published main is 289e22aadc848d7c53179df1328cc0fbf89ac71a and GitHub Verified.
+- [Run 50364438623](https://github.com/RomanSachkovskiy/EatLand/actions/runs/50364438623)
+  confirmed ADB and Android boot. Telegram and public-tree passed. The two
+  product scans blocked packaging on the Telegram pattern inside Flutter
+  engine files. Live OSV was skipped and the runtime could not install the APK.
+- The next candidate requires an exact match to verified engine bytes before
+  ignoring that single heuristic. Hosted confirmation is pending. P08 has
+  not started.
 - See [measurements and remaining decisions](evidence/infra-01.2/README.md).
 - Use current remote refs and index state at session start.
 - New candidates need local checks and a fresh CI result after publication.

@@ -143,3 +143,12 @@ dependency inventory and runtime evidence without running the downloaded files.
 Separately run the Web guide on both viewports and the Telegram launcher with
 `--check` from the extracted copy. Use an isolated Android device for actual
 installation. Record whether the tested device is x86_64 or ARM.
+
+To verify Flutter engine content independently, supply `--flutter-sdk-archive`
+with the official Linux Flutter 3.50.3 archive. The verifier checks the archive
+SHA-256 and compares the embedded CanvasKit WASM with the delivered file.
+Supply `--gradle-home` with the verified Android engine JARs and, when needed,
+`--android-sdk` with the independently verified NDK 28.2.13676358. The verifier
+uses the pinned Gradle JAR checksums and can reproduce symbol stripping.
+The Telegram heuristic remains blocking if an engine reference is missing
+or its bytes differ. Other credential rules still apply to verified engines.
