@@ -13,7 +13,12 @@ python3 scripts/check_contract.py contracts/1.0.0
 java -jar "$jar" validate -i contracts/1.0.0/openapi.json
 mkdir -p packages
 temporary=$(mktemp -d packages/.generated.XXXXXXXX)
-trap 'rm -rf -- "$temporary"' EXIT HUP INT TERM
+cleanup() {
+  if [ -n "${first_pid:-}" ]; then wait "$first_pid" || true; fi
+  rm -rf -- "$temporary"
+}
+trap cleanup EXIT
+trap 'exit 143' HUP INT TERM
 python3 scripts/ci/dart-api-template.py "$jar" "$temporary/dart-templates"
 generate() {
   output=$1
@@ -26,6 +31,7 @@ generate "$temporary/first" &
 first_pid=$!
 generate "$temporary/second"
 wait "$first_pid"
+first_pid=
 diff -qr "$temporary/first" "$temporary/second"
 for sdk in sdk-dart sdk-kotlin; do
   [ ! -e "packages/$sdk" ] && [ ! -L "packages/$sdk" ] ||

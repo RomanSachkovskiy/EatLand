@@ -36,7 +36,7 @@ class IntegrityTests(unittest.TestCase):
         return hashlib.sha256(data).hexdigest()
 
     def test_artifact_origin(self):
-        apk = self.folder / "app-debug.apk"
+        apk = self.folder / transfer.apk_name(self.record)
         apk.write_bytes(b"fixture")
         expected = self.seal("apk")
         transfer.verify(self.folder, "apk", self.record, expected)
@@ -51,14 +51,14 @@ class IntegrityTests(unittest.TestCase):
             transfer.verify(self.folder, "apk", self.record, expected)
 
     def test_receive_apk(self):
-        apk = self.folder / "app-debug.apk"
+        apk = self.folder / transfer.apk_name(self.record)
         apk.write_bytes(b"fixture")
         expected = self.seal("apk")
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, "w") as archive:
             for file in self.folder.iterdir():
                 archive.write(file, file.name)
-        item = dict(name="apk-7-1", id=11, expired=False,
+        item = dict(name="eatland-android-7-1", id=11, expired=False,
                     digest="sha256:" + hashlib.sha256(stream.getvalue()).hexdigest())
 
         def download(command, stdout, **kwargs):

@@ -8,58 +8,51 @@ export ANDROID_AVD_HOME="$temporary/avd"
 mkdir "$ANDROID_AVD_HOME"
 package=eatland.client
 serial=emulator-5554
-apk="$temporary/input/app-debug.apk"
+apk="$temporary/input/EatLand-android-universal-debug-${GITHUB_SHA:0:12}.apk"
 api_token=${GH_TOKEN:?}
 unset GH_TOKEN
 adb="$ANDROID_HOME/platform-tools/adb"
 emulator="$ANDROID_HOME/emulator/emulator"
 pid=
+adb_pid=
 stage=apk
 checks=0
+observed_ns=0
 mark() {
   printf '%s\tPASS\n' "$1" >> "$evidence/checks.tsv"
   echo "Android $1 passed at $(date -u +%T)"
   checks=$((checks + 1))
 }
 device() { timeout --kill-after=3 20 "$adb" -s "$serial" "$@"; }
-finish() {
-  local code=$?
-  trap - EXIT
-  if [[ -n $pid ]]; then
-    device emu kill >/dev/null 2>&1 || true
-    for _ in {1..10}; do
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 1
-    done
-    if kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
-      sleep 2
-      kill -KILL "$pid" 2>/dev/null || true
-    fi
-    wait "$pid" 2>/dev/null || true
-    if kill -0 "$pid" 2>/dev/null; then code=1; stage=cleanup; fi
-  fi
-  timeout --kill-after=2 10 "$adb" kill-server >/dev/null 2>&1 || true
-  if ! rm -rf -- "$temporary"; then code=1; stage=cleanup; fi
-  if [[ $code == 0 ]]; then
-    mark cleanup
-    printf 'PASS\n' > "$evidence/result.txt"
-  else
-    printf 'FAIL\n' > "$evidence/result.txt"
-  fi
-  printf 'stage=%s\nexit=%s\nscenarios=1\nchecks_passed=%s\nboot_timeout_seconds=240\nui_timeout_seconds=75\nobservation_seconds=15\n' \
-    "$stage" "$code" "$checks" > "$evidence/execution.txt"
-  exit "$code"
-}
+source "$(dirname "${BASH_SOURCE[0]}")/android-teardown.sh"
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
 : > "$evidence/checks.tsv"
 stage=avd
 printf 'no\n' | timeout 30 "$ANDROID_HOME/cmdline-tools/19.0/bin/avdmanager" create avd \
   --name eatland-smoke --package 'system-images;android-36;default;x86_64' --device pixel
-timeout 15 "$adb" start-server
-"$emulator" -avd eatland-smoke -port 5554 -accel on -gpu swiftshader \
+# Keep ADB in a foreground process group on a dedicated loopback listener.
+adb_port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+export ANDROID_ADB_SERVER_PORT="$adb_port"
+export ADB_SERVER_SOCKET="tcp:127.0.0.1:$adb_port"
+stage=adb
+listener=$(adb_listener)
+[[ -z $listener ]]
+setsid "$adb" -L "$ADB_SERVER_SOCKET" nodaemon server > "$temporary/adb.log" 2>&1 &
+adb_pid=$!
+start_deadline=$((SECONDS + 15))
+while :; do
+  listener=$(adb_listener)
+  if [[ $listener == *"pid=$adb_pid,"* ]]; then break; fi
+  if [[ -n $listener ]] || ! kill -0 "$adb_pid" 2>/dev/null || (( SECONDS >= start_deadline )); then
+    echo 'Could not confirm ownership of the ADB listener.' >&2
+    exit 1
+  fi
+  sleep .1
+done
+setsid "$emulator" -avd eatland-smoke -port 5554 -accel on -gpu swiftshader \
   -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim > "$temporary/emulator.log" 2>&1 &
 pid=$!
 stage=boot
@@ -78,12 +71,14 @@ while (( SECONDS < deadline )); do
 done
 if (( SECONDS >= deadline )); then echo 'Android boot timeout.' >&2; exit 124; fi
 mark android-boot-complete
+echo "Boot completed at second $SECONDS"
 device shell svc power stayon true
 stage=transfer
 mkdir "$temporary/input"
 GH_TOKEN="$api_token" python3 scripts/ci/receive_apk.py "$temporary/input"
 unset api_token
 cp "$temporary/input/manifest.json" "$evidence/apk-manifest.json"
+cp "$temporary/input/apk-transport.json" "$evidence/"
 stage=apk
 sha256sum "$apk" > "$evidence/apk.sha256"
 "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" > "$temporary/badging.txt"
@@ -103,7 +98,8 @@ PY
 mark apk-identity-and-permissions
 stage=install
 install_code=0
-device install "$apk" > "$temporary/install.txt" || install_code=$?
+test "$(device shell getprop ro.product.cpu.abi | tr -d '\r')" = x86_64
+time device install "$apk" > "$temporary/install.txt" || install_code=$?
 printf 'install_exit=%s\n' "$install_code" > "$evidence/install.txt"
 [[ $install_code == 0 ]]
 grep -Fx Success "$temporary/install.txt" >> "$evidence/install.txt"
@@ -155,7 +151,11 @@ done
 if [[ ! -s "$evidence/ui.txt" ]]; then echo 'Expected Flutter UI not visible before timeout.' >&2; exit 124; fi
 mark visible-shell-and-unavailable-backend
 stage=observation
+observation_start=$(python3 -c 'import time; print(time.monotonic_ns())')
 sleep 15
+observation_end=$(python3 -c 'import time; print(time.monotonic_ns())')
+observed_ns=$((observation_end - observation_start))
+(( observed_ns >= 15000000000 ))
 [[ $(device shell pidof -s "$package" | tr -d '\r') == "$app_pid" ]]
 device logcat -b events -d -t 2000 -s am_crash am_anr > "$temporary/events.txt"
 device logcat -b crash -d -t 1000 > "$temporary/crashes.txt"

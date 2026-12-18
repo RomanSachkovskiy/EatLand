@@ -15,6 +15,7 @@ for kind in android telegram pub; do
   esac
   python3 scripts/ci/transfer.py verify "$kind" "$folder" "$expected"
   cp "$folder/"*-dependencies.json "$RUNNER_TEMP/"
+  cp "$folder/"*-dependencies.json "$evidence/"
   cp "$folder/manifest.json" "$evidence/$kind.json"
 done
 python3 scripts/check_dependency_graph.py "$RUNNER_TEMP/"*-dependencies.json

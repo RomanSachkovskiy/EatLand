@@ -1,0 +1,13 @@
+// Dispatch-only timing, no external Build Scan. Timings can overlap.
+def start = System.nanoTime()
+def elapsed = { (System.nanoTime() - start).intdiv(1000000) }
+gradle.settingsEvaluated { println "EATLAND_TIME settings_ms=${elapsed()}" }
+gradle.projectsEvaluated { println "EATLAND_TIME projects_ms=${elapsed()}" }
+gradle.taskGraph.whenReady {
+    println "EATLAND_TIME graph_ms=${elapsed()} workers=${gradle.startParameter.maxWorkerCount}"
+}
+def starts = new java.util.concurrent.ConcurrentHashMap()
+gradle.taskGraph.beforeTask { task -> starts[task.path] = elapsed() }
+gradle.taskGraph.afterTask { task, state ->
+    println "EATLAND_TIME ${task.path} ms=${elapsed() - starts[task.path]} skipped=${state.skipped}"
+}

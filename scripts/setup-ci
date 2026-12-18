@@ -10,46 +10,43 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 tools="$root/.toolchains"
 mkdir -p "$tools"
 temporary=$(mktemp -d "$tools/.setup.XXXXXXXX")
-trap 'rm -rf -- "$temporary"' EXIT HUP INT TERM
+trap 'rm -rf -- "$temporary"' EXIT
+trap 'exit 143' HUP INT TERM
 download() {
   url=$1
   checksum=$2
   file=$3
   printf '%s' "$checksum" | grep -Eq '^[0-9a-f]{64}$'
   cached="${RUNNER_TEMP:-$temporary}/archives/$checksum"
-  if [ -f "$cached" ] && [ ! -L "$cached" ] &&
+  if [ "${PROFILE:-}" != maven ] && [ -f "$cached" ] && [ ! -L "$cached" ] &&
       printf '%s  %s\n' "$checksum" "$cached" | sha256sum --check; then
     ln "$cached" "$file" || cp "$cached" "$file"
     printf '%s  %s\n' "$checksum" "$file" | sha256sum --check
     return
   fi
-  curl --write-out "bytes=%{size_download} seconds=%{time_total}\n" --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
-    --output "$file" "$url"
+  python3 scripts/ci/download.py "$url" "$file"
   printf '%s  %s\n' "$checksum" "$file" | sha256sum --check
-  if [ -d "${RUNNER_TEMP:-$temporary}/archives" ]; then
+  if [ "${PROFILE:-}" != maven ] && [ -d "${RUNNER_TEMP:-$temporary}/archives" ]; then
     ln -f "$file" "$cached" || cp "$file" "$cached"
   fi
 }
-if [ "${EATLAND_JAVA_ONLY:-}" != true ]; then
-  (
+case "${1:-}" in
+  flutter)
     download https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.3-stable.tar.xz \
-  "${EATLAND_FLUTTER_ARCHIVE_SHA256:?Missing reviewed Flutter Linux archive SHA-256}" "$temporary/flutter.tar.xz"
+      "${EATLAND_FLUTTER_ARCHIVE_SHA256:?Missing reviewed Flutter Linux archive SHA-256}" "$temporary/flutter.tar.xz"
     time tar -I "xz -T0" -xf "$temporary/flutter.tar.xz" -C "$temporary"
-  ) &
-  flutter_pid=$!
-fi
-download https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz \
-  bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e "$temporary/temurin.tar.gz"
-download https://repo.maven.apache.org/maven2/org/openapitools/openapi-generator-cli/7.28.0/openapi-generator-cli-7.28.0.jar \
-  5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00 "$temporary/openapi-generator.jar"
-mkdir "$temporary/java"
-tar -xf "$temporary/temurin.tar.gz" --strip-components=1 -C "$temporary/java"
-set -- "$temporary/java" "$temporary/openapi-generator.jar"
-if [ -n "${flutter_pid:-}" ]; then
-  wait "$flutter_pid"
-  set -- "$@" "$temporary/flutter"
-fi
-for name in flutter java openapi-generator.jar; do
-  [ ! -e "$tools/$name" ] || { printf '%s\n' 'Use a clean .toolchains directory.' >&2; exit 1; }
-done
-mv "$@" "$tools/"
+    name=flutter ;;
+  java)
+    download https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz \
+      bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e "$temporary/temurin.tar.gz"
+    mkdir "$temporary/java"
+    tar -xf "$temporary/temurin.tar.gz" --strip-components=1 -C "$temporary/java"
+    name=java ;;
+  generator)
+    download https://repo.maven.apache.org/maven2/org/openapitools/openapi-generator-cli/7.28.0/openapi-generator-cli-7.28.0.jar \
+      5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00 "$temporary/openapi-generator.jar"
+    name=openapi-generator.jar ;;
+  *) exit 2 ;;
+esac
+test ! -e "$tools/$name"
+mv -T "$temporary/$name" "$tools/$name"

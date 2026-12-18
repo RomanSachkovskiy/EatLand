@@ -75,5 +75,5 @@ if __name__ == "__main__":
             archive.mkdir()
         if any(p.is_symlink() for p in archive.rglob("*")):
             raise ValueError("Cache links forbidden")
-    if lane in ("android", "telegram"):
+    if os.environ.get("PROFILE") != "tools" and lane in ("android", "telegram"):
         modules(lane, action, archive, Path.home() / ".gradle")

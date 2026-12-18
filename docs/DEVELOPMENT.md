@@ -69,7 +69,7 @@ actual dependency audit and its limitations. The [third-party notice
 inventory](THIRD_PARTY_NOTICES.md) covers the locked client graph. Verify
 the exact materials shipped before releasing a binary. Strict CI compares
 the exact resolved Pub and Maven coordinate sets with the reviewed inventory.
-Inspect the audit artifact for queried coordinates, response counts, time,
+Inspect the audit folder in ci-evidence for queried coordinates, response counts, time,
 advisory IDs and incomplete responses. Check its `SHA256SUMS` and confirm
 the attached provenance matches the run. Advisory results describe the
 queried versions at the recorded audit time.
@@ -89,7 +89,7 @@ for Emulator 37.3.10, platform-tools 37.0.3 and AOSP API 36
 `default;x86_64` revision 2 before extraction.
 [SDK metadata](https://dl.google.com/android/repository/repository2-1.xml) · [System-image metadata](https://dl.google.com/android/repository/sys-img/android/sys-img2-1.xml)
 
-The scenario consumes the current run’s one-day debug APK with an empty backend origin, then checks
+The scenario consumes the current run’s seven-day debug APK with an empty backend origin, then checks
 boot, installation, package and activity, visible Flutter UI and unavailable
 backend text through the Android UI hierarchy. It observes the app for 15
 seconds and checks for crash and ANR. The arch, runner image, tools, KVM
@@ -105,3 +105,41 @@ emulator run are separate results.
 The first production release for each component is gated by the
 [release storage adapter review](RELEASE_RETENTION.md) and the
 [notice requirements for its exact payload](THIRD_PARTY_NOTICES.md).
+
+## Downloading a checked candidate
+
+Use the complete job summary only after the entire run succeeds. Match
+the run and attempt suffix on each ZIP and check the API SHA-256 before
+extracting into separate empty directories. Products can appear earlier.
+Any failed or cancelled run leaves unverified candidates.
+
+- eatland-android contains one universal debug APK and manifest.json.
+  Verify its SHA-256 and install with adb install FILE.apk on a compatible
+  test device. A different debug key may prevent an in-place update.
+  The CI option EATLAND_COMPRESS_JNI=true asks AGP to compress native
+  libraries. Installation may require additional extracted storage.
+- eatland-web contains the static root. Run
+  `python3 -m http.server 8000 --bind 127.0.0.1` there and open localhost
+  on port 8000. Rebuild with the correct base href for a subdirectory.
+  The shell has no configured backend. Repeat the smoke using
+  `node scripts/web-smoke.mjs PATH_TO_EXTRACTED_ROOT` on a clean runner.
+- eatland-telegram includes bin and lib. With Java 21 run
+  `sh bin/eatland-telegram --check` or `bin\\eatland-telegram.bat --check`.
+  ZIP extraction can lose executable bits. Only offline validation exists.
+- Web and Telegram include EatLand.json with per-file hashes and EatLand.txt.
+  The ci-evidence archive has runtime and audit folders. Run
+  `sha256sum --check SHA256SUMS` inside each. Keep evidence for seven days.
+
+### Independent download check
+
+Download the four ZIPs from one successful workflow attempt. Obtain the ZIP
+digests from GitHub Actions artifact metadata and the producer graph manifest
+digests from the complete job summary. From the tested checkout invoke
+`python3 scripts/ci/verify-delivery.py --help` for the exact arguments. Supply all
+four ZIP/digest pairs, repository, full ref, branch, workflow ref, SHA, TREE,
+run ID, attempt and event from GitHub Actions,
+plus the Android artifact ID and the three graph seals. The verifier checks the ZIP bytes, product manifests,
+dependency inventory and runtime evidence without running the downloaded files.
+Separately run the Web guide on both viewports and the Telegram launcher with
+`--check` from the extracted copy. Use an isolated Android device for actual
+installation. Record whether the tested device is x86_64 or ARM.

@@ -4,6 +4,12 @@ inputs:
   sdk:
     required: true
     description: Current producer manifest SHA-256
+  payload:
+    required: true
+    description: Compressed generated sources
+  checksum:
+    required: true
+    description: Encoded tree SHA-256
 outputs:
   key:
     value: ${{ steps.scope.outputs.key }}
@@ -17,13 +23,16 @@ runs:
     - id: scope
       shell: bash
       env:
-        INPUT_HASH: ${{ hashFiles('scripts/**', '.github/**', 'contracts/**', 'apps/**/gradle.lockfile', 'apps/**/verification-metadata.xml', 'apps/**/*.gradle.kts', 'apps/**/gradle.properties', 'apps/**/gradle-wrapper.*', 'apps/**/pubspec.*') }}
+        INPUT_HASH: ${{ hashFiles('scripts/**', '.github/**', 'contracts/**', 'apps/**') }}
       run: |
         test -n "$INPUT_HASH"
+        echo "image=$ImageOS-$ImageVersion profile=$PROFILE workers=$WORKERS"
+        lscpu | grep 'Model name'
+        INPUT_HASH=$(printf '%s\n' "$INPUT_HASH" "$ImageOS" "$ImageVersion" "$WORKERS" "$PROFILE" | sha256sum | cut -d' ' -f1)
         echo "hash=$INPUT_HASH" >> "$GITHUB_OUTPUT"
         echo "key=eatland-v1-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB-$INPUT_HASH" >> "$GITHUB_OUTPUT"
     - id: restore
-      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.sdk != '' && env.PROFILE != 'cold'
+      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.sdk != '' && env.PROFILE != 'cold' && (env.PROFILE != 'maven' || github.job != 'web')
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
         path: ${{ runner.temp }}/archives
@@ -40,25 +49,15 @@ runs:
         nproc
         free -m
         df -h .
-    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      with:
-        name: sdk-${{ github.run_id }}-${{ github.run_attempt }}
-        path: ${{ runner.temp }}/incoming
     - shell: bash
       env:
         SDK_DIGEST: ${{ inputs.sdk }}
+        PAYLOAD: ${{ inputs.payload }}
+        CHECKSUM: ${{ inputs.checksum }}
       run: |
+        python3 scripts/ci/wire.py unpack "$RUNNER_TEMP/incoming"
         python3 scripts/ci/transfer.py verify sdk "$RUNNER_TEMP/incoming" "$SDK_DIGEST"
         mkdir -p packages
         mv "$RUNNER_TEMP/incoming/packages/"* packages/
-        if [[ $GITHUB_JOB == android ]]; then
-          scripts/ci/ndk.sh &
-          ndk=$!
-          scripts/ci/android-tools.sh &
-          tools=$!
-        fi
-        scripts/ci/environment.sh
-        if [[ $GITHUB_JOB == android ]]; then
-          wait "$tools"
-          wait "$ndk"
-        fi
+    - shell: bash
+      run: scripts/ci/environment.sh

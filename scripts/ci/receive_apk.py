@@ -7,7 +7,7 @@ import sys
 import time
 import zipfile
 
-from transfer import context, digest, verify
+from transfer import apk_name, context, digest, verify
 
 
 def api(path):
@@ -17,7 +17,9 @@ def api(path):
 def receive(folder, provenance):
     run = provenance["run_id"]
     attempt = provenance["run_attempt"]
-    name = f"apk-{run}-{attempt}"
+    name = f"eatland-android-{run}-{attempt}"
+    filename = apk_name(provenance)
+    started = time.monotonic()
     root = "repos/" + provenance["repository"] + "/actions"
     endpoint = f"{root}/runs/{run}"
     deadline = time.monotonic() + 1200
@@ -37,6 +39,8 @@ def receive(folder, provenance):
         time.sleep(5)
     else:
         raise TimeoutError("Current APK missing")
+    print("APK wait seconds", time.monotonic() - started)
+    started = time.monotonic()
     item, = matches
     current = api(endpoint)
     # The runs endpoint reports the PR head, while checkout and the sealed
@@ -52,7 +56,7 @@ def receive(folder, provenance):
     if "sha256:" + digest(archive) != item["digest"]:
         raise ValueError("Transport digest mismatch")
     with zipfile.ZipFile(archive) as payload:
-        if sorted(payload.namelist()) != ["app-debug.apk", "manifest.json"]:
+        if sorted(payload.namelist()) != [filename, "manifest.json"]:
             raise ValueError("Unexpected APK archive layout")
         for entry in payload.infolist():
             if entry.file_size > 250 * 1024 * 1024:
@@ -61,9 +65,12 @@ def receive(folder, provenance):
     archive.unlink()
     expected = digest(folder / "manifest.json")
     verify(folder, "apk", provenance, expected)
+    receipt = {"id": str(item["id"]), "name": item["name"], "sha256": item["digest"].removeprefix("sha256:")}
+    (folder / "apk-transport.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print("received=" + expected, file=out)
-    print("Verified current APK", digest(folder / "app-debug.apk"))
+    print("APK transfer and verification seconds", time.monotonic() - started)
+    print("Verified current APK", digest(folder / filename))
 
 
 if __name__ == "__main__":

@@ -47,6 +47,8 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > "$BOOTSTRAP_OUTPUT/COMMIT"
       - name: Install checked Flutter, Java and generator tools
         if: inputs.mode == 'resolve'
+        env:
+          EATLAND_GENERATE: 'true'
         run: scripts/ci/environment.sh
       - name: Install pinned Android SDK packages
         if: inputs.mode == 'resolve'

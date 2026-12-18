@@ -89,8 +89,8 @@ The evidence column identifies what to inspect on the new run.
 ## Critical path and trust
 
 Security checks precede generation. The two generator rounds run concurrently
-in separate directories. SDK sources move once per consumer via a sealed
-artifact. The Android, Web, Telegram and device jobs have separate fresh
+in separate directories. SDK sources move once per consumer via sealed
+job outputs. The Android, Web, Telegram and device jobs have separate fresh
 workspaces. Each Flutter consumer generates its own serializers to avoid
 moving mutable Pub state. The browser follows Web compilation. The Android
 runner overlaps tool downloads and NDK extraction. The emulator cold boots
@@ -106,7 +106,7 @@ fetches after locked resolution. Debug signing and ZIP metadata can vary
 across machines. Compare variant, input hashes, package, permissions and
 behavior across runs. Within a run require identical APK bytes.
 
-Transfers expire in one day. Each manifest includes repository, ref, workflow,
+Downloads expire in seven days. Each manifest includes repository, ref, workflow,
 SHA, TREE, run, attempt, producer and individual file hashes. The receiver
 checks the current run's immutable named upload, successful producer upload
 step, API ZIP digest, layout, variant and bytes before install. PR runs use
@@ -120,8 +120,8 @@ workflow code remain trust assumptions. No privileged PR event or secrets.
 ## Profiles and tradeoffs
 
 - **Verified inputs.** Main only, Linux X64, per-job schema v1 keys hash
-  scripts, workflows, contract, build configuration, wrappers, locks and
-  verification XML. Exact restore only. Rehash Flutter, JDK and generator
+  scripts, workflows, contract, apps, image version, worker count and
+  profile. The immutable generator JAR has its own SHA-256 key. Exact restore only. Rehash Flutter, JDK and generator
   archives before use. Wrong bytes cause fresh pinned downloads. Maven
   restores only XML-authorized SHA-256 blobs into the Gradle layout,
   reconstructing SHA-1 directory names. Reject links. Gradle still resolves
@@ -133,7 +133,7 @@ workflow code remain trust assumptions. No privileged PR event or secrets.
   where available. Fresh hosted workspaces avoid persisted test outputs.
   Configuration caching of project enumeration and live graph resolution
   needs compatibility proof. No remote compilation cache, transformations,
-  APK reuse across runs or changes to heap, workers and parallelism without
+  APK reuse across runs or changes to heap and parallelism without
   separate measurements and trusted output provenance. Keep wrapper ZIP
   verification. Unpacked distributions and Flutter engine state are mutable.
 - **Device.** Preserve clean KVM boot and synthetic state. [Quick Boot](https://developer.android.com/studio/run/emulator-snapshots)
@@ -166,10 +166,8 @@ workflow code remain trust assumptions. No privileged PR event or secrets.
 
 ## Benchmark protocol
 
-The initial hypothesis is 300–380 seconds if the APK path still takes
-roughly 177 s plus setup, serializers, validation and coordination. Even
-that one baseline step exceeds 90 s. Neither a speedup nor a lower bound
-has been measured for the candidate. Main risks are archive transfer and
+See [INFRA-01.2](evidence/infra-01.2/README.md) for measured predecessor
+times. Even its fastest APK step exceeded 90 s. Candidate timings remain open. Main risks are archive transfer and
 extraction, fresh Gradle builds, idle device time and additional scheduling.
 
 After approved publication, record the initial push including cache misses.
@@ -194,3 +192,67 @@ timed probes when possible. Disable any expensive cache that proves slower
 after review. Synthetic tampering tests cover invalidation and recovery
 logic separately from real hosted measurements. Review the [acceptance
 procedure](ACCEPTANCE.md) before reporting readiness.
+
+## INFRA-01.2 probes
+
+Use dispatch probe=true separately from benchmark runs. It records Gradle
+settings, projects, task graph and task durations locally on the Android
+runner, then measures stock universal and split debug APKs after sealing
+the compressed universal file. These follow-up builds share daemon and
+intermediate work. Compare sizes only. Use separate clean dispatches for
+workers 2 vs 4 and confirm the actual worker count in the probe log.
+Profiles tools and maven isolate tool archives and verified Maven inputs.
+Both require a fill before a hit. Normal combines them. Cold bypasses both.
+Count the generator cache restore and save on the public-tree critical path.
+Run measure.py per cohort and again over the complete ordered series to
+check overlap, titles, attempts and total runner time. Do not mix probes,
+misses, partial reruns or different images into a warm cohort.
+
+SDK and dependency transfers use compressed UTF-8 files with a SHA-256
+over the encoded output and an independently verified file manifest.
+The 110,000-character cap stays below Linux per-variable limits and the
+[Actions UTF-16 budget](https://github.com/github/docs/blob/main/data/reusables/actions/output-limitations.md).
+Missing, redacted, oversized or malformed transfers fail closed. Review
+growth before moving to any new transport. The final job verifies both
+evidence trees and the runtime manifest, then lists the three product IDs
+and ZIP hashes. Failure diagnostics can appear separately. No deletes or
+new permissions. Attempt-specific outputs prevent stale SDK or graph reuse.
+
+### Acceptance measurements
+
+After the owner approves publication, record the exact commit, tree, run ID and
+attempt. Use first attempts on standard ubuntu-24.04 with the same runner image
+when available. Randomize alternating clean cohorts and avoid overlapping runs.
+Keep failed and cancelled runs in the ledger. First establish three successful
+samples per cold and normal profile and three each for tools-only and Maven-only
+if the results can be compared without changing the environment. Save the exact
+cache keys, hit state, raw and compressed bytes, time to restore and verify and
+whether Maven requested metadata. Record both wall time from creation to status
+completion and runner-minutes. Measure generator, serializer, tool download and
+decompression time separately. Join queue, runner and step timestamps to locate
+the critical path through the final gate.
+
+Compare workers 2 and 4 at the same profile. Run probe separately and report
+Gradle initial configuration, dependency resolution, task durations, Flutter
+compilation, DEX, packaging, bundle alignment, transfer, ADB install and runtime
+observation. Compare the compressed universal, stock universal and split APKs
+by actual APK bytes and, separately, ZIP bytes. Record compressed and expanded
+sizes by DEX, native libraries and assets. Inspect ELF headers, signing identity,
+native compression and manifest. Run the required device scenario against the
+same universal APK offered for download. A single x86_64 device does not attest
+to runtime behavior on ARM. Splits are diagnostic only.
+
+Use short isolated probes for configuration cache compatibility before enabling
+it. Preserve fresh graph collection and live OSV. Assess build-cache eligibility
+only for deterministic intermediates and test invalidation on source, lock,
+flags, ABI, verification metadata and generator changes. Compare prepared
+toolchains with direct downloads including extraction, hashing and transfer.
+Reject unsigned or unbound cache entries, cached test outcomes, existing APKs
+and weakening of strict dependency verification. Review any candidate change
+separately. Preserve the mandatory cold emulator run and 15-second observation.
+
+Record the minimum, median and maximum by cohort, cache and transfer costs,
+runner-minutes, failure counts, and seconds and percent saved against 518 s.
+Acceptance records elapsed CI at or below 90 s and the inspected universal APK
+at or below 70,000,000 bytes as independent criteria. Both are pending for the
+corrected candidate until hosted evidence exists.

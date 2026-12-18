@@ -3,8 +3,12 @@
 INFRA-01 establishes Android and Web build infrastructure, the Telegram JVM
 process, the public API projection and client SDKs. Product development follows
 the separate project roadmap and acceptance gates. The reviewed INFRA-01 baseline passed strict CI and Android runtime.
-Formal acceptance belongs to the owner. INFRA-01.1 is a performance adjustment
-within this milestone. [Measurement plan](CI_PERFORMANCE.md)
+Formal acceptance belongs to the owner. INFRA-01.2 is testing CI reliability,
+90-second completion, a universal debug APK up to 70,000,000 bytes and
+usable Web and JVM downloads. Local review corrections cover CI evidence, native
+APK inspection, transport and product checks. The second audit corrections add
+verified Android teardown, shared product validation and ELF load segment checks.
+Hosted checks are pending. P08 has not started. [Measurement plan](CI_PERFORMANCE.md)
 
 Retain these client design directions for the product work:
 

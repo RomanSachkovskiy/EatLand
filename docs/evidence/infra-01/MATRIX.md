@@ -60,3 +60,9 @@ static review, policy and owner decisions also have separate evidence.
 | 50 | Independence | PENDING_OWNER | Final acceptance requires matching published SHA, passing hosted verification and owner decision or explicit agreement on remaining limits. [Candidate report](ADDITIONAL_VERIFICATION.md) |
 | 51 | Report | PASS | Additional report and all 52 matrix rows supplied. [Candidate report](ADDITIONAL_VERIFICATION.md) |
 | 52 | Final requirements | PENDING_OWNER | Signed publication and hosted checks passed. Formal owner acceptance remains open. [Candidate report](ADDITIONAL_VERIFICATION.md) |
+
+## INFRA-01.2 candidate
+
+The rows above record historical results. Current products, runtime, graph
+audit, speed and size are PENDING independent hosted verification. See
+[the candidate register](../infra-01.2/README.md) and [acceptance](../../ACCEPTANCE.md).

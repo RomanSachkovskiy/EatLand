@@ -63,3 +63,13 @@ Preserve coverage, quality, security and reproducibility. Measure cold and warm
 latency, critical path and runner-minutes for infrastructure changes. Explain
 growth, investigate safe optimizations and report material regressions to the
 owner. See [CI performance](docs/CI_PERFORMANCE.md).
+
+## CI products
+
+Keep successful run downloads to usable products and one compact seven-day
+evidence archive. Verify the exact universal debug APK on x86_64. Measure
+raw APK bytes against 70,000,000 and obtain an owner decision on deviations.
+Report APK mode, ABIs, Web and JVM payload bytes, ZIP sizes, hashes, speed
+and failures. Flag growth against comparable builds and investigate it.
+Web, JVM and cache sizes have no fixed budget. Count only complete green
+runs as verified. Never grant cleanup rights to build code or PRs.

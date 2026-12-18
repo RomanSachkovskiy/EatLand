@@ -16,6 +16,11 @@ android {
         versionName = flutter.versionName
     }
 
+    // CI experiment only. Keep the default packaging outside this debug build.
+    if (providers.environmentVariable("EATLAND_COMPRESS_JNI").orNull == "true") {
+        packaging.jniLibs.useLegacyPackaging = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -10,8 +10,7 @@ android_hashes="$RUNNER_TEMP/eatland-android-sha256.txt"
 # Google publishes these Linux ZIP checksums in repository2-1.xml.
 install_package() (
   zip=$1 digest=$2 destination=$3
-  curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' \
-    "https://dl.google.com/android/repository/$zip" -o "$temporary/$zip"
+  python3 scripts/ci/download.py "https://dl.google.com/android/repository/$zip" "$temporary/$zip"
   printf '%s  %s\n' "$digest" "$temporary/$zip" | sha1sum --check
   actual=$(sha256sum "$temporary/$zip")
   actual=${actual%% *}

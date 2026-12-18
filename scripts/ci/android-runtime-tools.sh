@@ -38,8 +38,7 @@ case "${1:-}" in
       path=$1 expected=$2 extracted=$3 destination=$4 sha256=$5
       filename=${path##*/}
       archive="$temporary/$filename"
-      curl -fsSL --max-time 240 --retry 2 --proto '=https' --proto-redir '=https' \
-        "https://dl.google.com/android/repository/$path" -o "$archive"
+      python3 scripts/ci/download.py "https://dl.google.com/android/repository/$path" "$archive"
       printf '%s  %s\n' "$expected" "$archive" | sha1sum --check
       printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check
       actual=$(sha256sum "$archive")

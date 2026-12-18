@@ -4,15 +4,17 @@
 
 - Public repository is `RomanSachkovskiy/EatLand`.
 - INFRA-01 has an independent technical recommendation. Formal acceptance is pending.
-- INFRA-01.1 optimizes full CI. Its staged changes await fresh measurements.
-- Reviewed TIP is `f4fed2618f9b36799592b7cfa9125a7d90bb33be`.
-- Reviewed TREE is `ef6170093d1f9b916e5c81b775dc0ce64c06b363`.
-- GitHub Actions runs `49900923118` and `49900971080` verified that published tree.
-- The eleven-commit reviewed history is linear and SSH signed.
+- Reviewed BASE is `2255eefdc92efdcc31bfbbc33a7b0c1ac92f6277`.
+- Reviewed TREE is `ce29cd21cf9f012900e6e704ff708888de656d89`.
+- Twelve linear owner signatures verified. Last sampled success was run 49928702442.
+- INFRA-01.2 was restored byte for byte from the verified review ZIP. The second audit
+  corrections verify owned Android teardown, downloaded product provenance and
+  ELF load segments. Hosted results remain pending. P08 has not started.
+- See [measurements and remaining decisions](evidence/infra-01.2/README.md).
 - Use current remote refs and index state at session start.
 - New candidates need local checks and a fresh CI result after publication.
 
-## Verified baseline
+## Historical checks
 
 - The approved five-file OpenAPI 1.0.0 transfer is byte-for-byte verified.
 - Both SDK generations were compared, built and checked.

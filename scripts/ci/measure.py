@@ -28,7 +28,9 @@ def sample(run_id, sha):
               and {job["name"] for job in jobs} == expected
               and all(job["conclusion"] == "success" for job in jobs))
     artifacts = api(path + "/artifacts")["artifacts"]
-    result = dict(id=run_id, sha=sha, event=run["event"], passed=passed, jobs={},
+    result = dict(id=run_id, sha=sha, title=run["display_title"], attempt=run["run_attempt"],
+                  created=run["created_at"], finished=run["updated_at"], conclusion=run["conclusion"],
+                  event=run["event"], passed=passed, jobs={},
                   wall=seconds(run["created_at"], run["updated_at"]),
                   artifacts=[(a["name"], a["size_in_bytes"], a.get("digest")) for a in artifacts])
     parents = {"public-tree": [], "audit": ["web", "telegram", "android"],
@@ -65,8 +67,11 @@ if __name__ == "__main__":
     if len(set(args.runs)) != len(args.runs):
         parser.error("Duplicate sample")
     samples = [sample(run, args.sha) for run in args.runs]
+    ordered = sorted(samples, key=lambda row: row["created"])
+    overlap = any(a["finished"] > b["created"] for a, b in zip(ordered, ordered[1:]))
     values = [s["wall"] for s in samples if s["passed"]]
-    report = dict(samples=samples, failed=len(samples) - len(values))
+    report = dict(samples=samples, overlapping=overlap,
+                  total_runner_minutes=sum(s["runner_minutes"] for s in samples), failed=len(samples) - len(values))
     if values:
         middle = median(values)
         report.update(minimum=min(values), median=middle, maximum=max(values),

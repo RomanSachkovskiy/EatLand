@@ -1,4 +1,5 @@
 name: EatLand checks
+run-name: EatLand ${{ inputs.profile || 'normal' }} workers-${{ inputs.workers || '4' }} probe-${{ inputs.probe && 'on' || 'off' }}
 
 on:
   push:
@@ -9,13 +10,23 @@ on:
       profile:
         type: choice
         description: Full CI cache profile
-        options: [normal, cold]
+        options: [normal, cold, tools, maven]
         default: normal
+      workers:
+        type: choice
+        description: Android Gradle workers
+        options: ['4', '2']
+        default: '4'
+      probe:
+        type: boolean
+        description: Profile Android and compare universal and split debug APKs
+        default: false
 
 permissions:
   contents: read
 
 env:
+  WORKERS: ${{ inputs.workers || '4' }}
   PROFILE: ${{ inputs.profile || 'normal' }}
   EATLAND_FLUTTER_ARCHIVE_SHA256: '2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce'
   EATLAND_ANDROID_ARCHIVE_SHA256: |
@@ -30,7 +41,10 @@ jobs:
     timeout-minutes: 10
     outputs:
       sdk: ${{ steps.seal.outputs.digest }}
+      payload: ${{ steps.seal.outputs.payload }}
+      checksum: ${{ steps.seal.outputs.checksum }}
     env:
+      EATLAND_GENERATE: 'true'
       EATLAND_JAVA_ONLY: 'true'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -70,20 +84,27 @@ jobs:
             exit 1
           fi
       - run: python3 -m unittest discover -s scripts/verification -p 'test_*.py' -v
-      - run: scripts/ci/environment.sh
+      - id: generator
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (env.PROFILE == 'normal' || env.PROFILE == 'tools')
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/archives/5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00
+          key: generator-5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00
+      - run: |
+          mkdir -p "$RUNNER_TEMP/archives"
+          scripts/ci/environment.sh
       - run: scripts/generate-sdks
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.generator.outcome == 'success' && steps.generator.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/archives/5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00
+          key: generator-5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00
       - id: seal
         run: |
           mkdir -p "$RUNNER_TEMP/sdk/packages"
           mv packages/sdk-{dart,kotlin} "$RUNNER_TEMP/sdk/packages/"
           python3 scripts/ci/transfer.py seal sdk "$RUNNER_TEMP/sdk"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: sdk-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/sdk
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
+          python3 scripts/ci/wire.py pack "$RUNNER_TEMP/sdk"
 
   android:
     needs: public-tree
@@ -91,6 +112,10 @@ jobs:
     timeout-minutes: 35
     outputs:
       graph: ${{ steps.graph.outputs.digest }}
+      payload: ${{ steps.graph.outputs.payload }}
+      checksum: ${{ steps.graph.outputs.checksum }}
+      product: ${{ steps.product.outputs.artifact-digest }}
+      artifact: ${{ steps.product.outputs.artifact-id }}
       apk: ${{ steps.apk.outputs.digest }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -100,6 +125,8 @@ jobs:
         uses: ./.github/actions/prepare
         with:
           sdk: ${{ needs.public-tree.outputs.sdk }}
+          payload: ${{ needs.public-tree.outputs.payload }}
+          checksum: ${{ needs.public-tree.outputs.checksum }}
       - run: flutter config --no-analytics --jdk-dir "$JAVA_HOME" --android-sdk "$ANDROID_HOME"
       - name: Resolve locked Dart SDK and generate serializers
         working-directory: packages/sdk-dart
@@ -111,20 +138,26 @@ jobs:
         run: flutter pub get --enforce-lockfile
       - name: Build current debug APK
         working-directory: apps/eatland
-        run: flutter build apk --debug --no-pub --dart-define=EATLAND_API_ORIGIN=
+        env:
+          PROBE: ${{ inputs.probe || 'false' }}
+          EATLAND_COMPRESS_JNI: 'true'
+        run: bash ../../scripts/ci/build-android.sh
       - id: apk
         run: |
           mkdir "$RUNNER_TEMP/apk"
-          cp apps/eatland/build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apk/"
+          apk="$RUNNER_TEMP/apk/EatLand-android-universal-debug-${GITHUB_SHA:0:12}.apk"
+          cp apps/eatland/build/app/outputs/flutter-apk/app-debug.apk "$apk"
+          python3 scripts/ci/products.py apk "$apk" --require-compressed
           python3 scripts/ci/transfer.py seal apk "$RUNNER_TEMP/apk"
       - name: Upload current debug APK
+        id: product
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: apk-${{ github.run_id }}-${{ github.run_attempt }}
+          name: eatland-android-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/apk
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
       - name: Resolve Android graph with strict verification
         working-directory: apps/eatland/android
@@ -134,21 +167,27 @@ jobs:
             ./gradlew --no-build-cache --dependency-verification strict -I "$GITHUB_WORKSPACE/scripts/ci/dependencies.init.gradle" eatlandResolvedDependencies
       - run: scripts/ci/versions.sh
       - id: graph
-        run: python3 scripts/ci/transfer.py seal android "$RUNNER_TEMP/android"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: android-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/android
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
+        run: |
+          python3 scripts/ci/transfer.py seal android "$RUNNER_TEMP/android"
+          python3 scripts/ci/wire.py pack "$RUNNER_TEMP/android"
+      - name: Compare stock universal and split debug APKs after sealing the primary
+        if: inputs.probe == true
+        working-directory: apps/eatland
+        run: |
+          output=build/app/outputs/flutter-apk
+          time flutter build apk --debug --no-pub --dart-define=EATLAND_API_ORIGIN=
+          python3 ../../scripts/ci/products.py apk "$output/app-debug.apk"
+          time flutter build apk --debug --no-pub --dart-define=EATLAND_API_ORIGIN= --split-per-abi
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            python3 ../../scripts/ci/products.py apk "$output/app-$abi-debug.apk" "$abi"
+          done
       - name: Select verified inputs for cache
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && (env.PROFILE != 'maven' || github.job != 'web') && steps.prepare.outputs.hit != 'true'
         run: |
           python3 scripts/ci/cache_inputs.py "$GITHUB_JOB" save
           du -sb "$RUNNER_TEMP/archives"
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && (env.PROFILE != 'maven' || github.job != 'web') && steps.prepare.outputs.hit != 'true'
         with:
           key: ${{ steps.prepare.outputs.key }}
           path: ${{ runner.temp }}/archives
@@ -159,6 +198,10 @@ jobs:
     timeout-minutes: 35
     outputs:
       graph: ${{ steps.graph.outputs.digest }}
+      payload: ${{ steps.graph.outputs.payload }}
+      checksum: ${{ steps.graph.outputs.checksum }}
+      product: ${{ steps.product.outputs.artifact-digest }}
+      artifact: ${{ steps.product.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -167,6 +210,8 @@ jobs:
         uses: ./.github/actions/prepare
         with:
           sdk: ${{ needs.public-tree.outputs.sdk }}
+          payload: ${{ needs.public-tree.outputs.payload }}
+          checksum: ${{ needs.public-tree.outputs.checksum }}
       - name: Resolve locked Dart SDK and generate serializers
         working-directory: packages/sdk-dart
         run: |
@@ -190,26 +235,31 @@ jobs:
       - name: Build Flutter Web
         working-directory: apps/eatland
         run: flutter build web --no-pub --no-web-resources-cdn
+      - run: python3 scripts/ci/products.py web apps/eatland/build/web
       - name: Chromium smoke at both widths
         env:
           EATLAND_CHROMIUM: google-chrome
         run: node scripts/web-smoke.mjs
-      - id: graph
-        run: python3 scripts/ci/transfer.py seal pub "$RUNNER_TEMP/pub"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - run: python3 scripts/ci/products.py web apps/eatland/build/web --verify
+      - id: product
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: pub-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/pub
+          name: eatland-web-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/eatland/build/web
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+      - id: graph
+        run: |
+          python3 scripts/ci/transfer.py seal pub "$RUNNER_TEMP/pub"
+          python3 scripts/ci/wire.py pack "$RUNNER_TEMP/pub"
       - name: Select verified inputs for cache
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && (env.PROFILE != 'maven' || github.job != 'web') && steps.prepare.outputs.hit != 'true'
         run: |
           python3 scripts/ci/cache_inputs.py "$GITHUB_JOB" save
           du -sb "$RUNNER_TEMP/archives"
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && (env.PROFILE != 'maven' || github.job != 'web') && steps.prepare.outputs.hit != 'true'
         with:
           key: ${{ steps.prepare.outputs.key }}
           path: ${{ runner.temp }}/archives
@@ -220,6 +270,10 @@ jobs:
     timeout-minutes: 35
     outputs:
       graph: ${{ steps.graph.outputs.digest }}
+      payload: ${{ steps.graph.outputs.payload }}
+      checksum: ${{ steps.graph.outputs.checksum }}
+      product: ${{ steps.product.outputs.artifact-digest }}
+      artifact: ${{ steps.product.outputs.artifact-id }}
     env:
       EATLAND_JAVA_ONLY: 'true'
     steps:
@@ -230,6 +284,8 @@ jobs:
         uses: ./.github/actions/prepare
         with:
           sdk: ${{ needs.public-tree.outputs.sdk }}
+          payload: ${{ needs.public-tree.outputs.payload }}
+          checksum: ${{ needs.public-tree.outputs.checksum }}
       - name: Compile SDK, test contracts, build Telegram, check startup and resolve graph
         working-directory: apps/telegram
         run: |
@@ -237,25 +293,31 @@ jobs:
           grep -Fx 'Gradle 8.14.4' "$RUNNER_TEMP/telegram-version.txt"
           mkdir "$RUNNER_TEMP/telegram"
           EATLAND_GRAPH_OUTPUT="$RUNNER_TEMP/telegram/telegram-dependencies.json" \
-            ./gradlew --no-daemon --no-build-cache --dependency-verification strict \
+            python3 ../../scripts/ci/resolve.py ./gradlew --no-daemon --no-build-cache --dependency-verification strict \
             -I "$GITHUB_WORKSPACE/scripts/ci/dependencies.init.gradle" \
-            :sdk:check check build run --args=--check eatlandResolvedDependencies
-      - id: graph
-        run: python3 scripts/ci/transfer.py seal telegram "$RUNNER_TEMP/telegram"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+            :sdk:check check build installDist run --args=--check eatlandResolvedDependencies
+      - run: python3 scripts/ci/products.py telegram apps/telegram/build/install/eatland-telegram
+      - run: apps/telegram/build/install/eatland-telegram/bin/eatland-telegram --check
+      - run: python3 scripts/ci/products.py telegram apps/telegram/build/install/eatland-telegram --verify
+      - id: product
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: telegram-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/telegram
+          name: eatland-telegram-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/telegram/build/install/eatland-telegram
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+      - id: graph
+        run: |
+          python3 scripts/ci/transfer.py seal telegram "$RUNNER_TEMP/telegram"
+          python3 scripts/ci/wire.py pack "$RUNNER_TEMP/telegram"
       - name: Select verified inputs for cache
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && (env.PROFILE != 'maven' || github.job != 'web') && steps.prepare.outputs.hit != 'true'
         run: |
           python3 scripts/ci/cache_inputs.py "$GITHUB_JOB" save
           du -sb "$RUNNER_TEMP/archives"
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && steps.prepare.outputs.hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && (env.PROFILE != 'maven' || github.job != 'web') && steps.prepare.outputs.hit != 'true'
         with:
           key: ${{ steps.prepare.outputs.key }}
           path: ${{ runner.temp }}/archives
@@ -269,6 +331,8 @@ jobs:
       actions: read
     outputs:
       received: ${{ steps.device.outputs.received }}
+      payload: ${{ steps.evidence.outputs.payload }}
+      checksum: ${{ steps.evidence.outputs.checksum }}
     env:
       EATLAND_JAVA_ONLY: 'true'
     steps:
@@ -294,8 +358,11 @@ jobs:
             cd "$RUNNER_TEMP/eatland-runtime-evidence"
             find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
           fi
-      - name: Upload bounded runtime evidence
-        if: ${{ always() }}
+      - id: evidence
+        if: always()
+        run: python3 scripts/ci/wire.py pack "$RUNNER_TEMP/eatland-runtime-evidence"
+      - name: Preserve local runtime diagnostics on failure
+        if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: android-runtime-${{ github.sha }}-${{ github.run_attempt }}
@@ -304,6 +371,9 @@ jobs:
           retention-days: 7
 
   audit:
+    outputs:
+      payload: ${{ steps.evidence.outputs.payload }}
+      checksum: ${{ steps.evidence.outputs.checksum }}
     needs: [web, telegram, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -311,18 +381,21 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: android-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/graphs/android
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: telegram-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/graphs/telegram
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: pub-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/graphs/pub
+      - name: Receive android graph
+        env:
+          PAYLOAD: ${{ needs.android.outputs.payload }}
+          CHECKSUM: ${{ needs.android.outputs.checksum }}
+        run: python3 scripts/ci/wire.py unpack "$RUNNER_TEMP/graphs/android"
+      - name: Receive telegram graph
+        env:
+          PAYLOAD: ${{ needs.telegram.outputs.payload }}
+          CHECKSUM: ${{ needs.telegram.outputs.checksum }}
+        run: python3 scripts/ci/wire.py unpack "$RUNNER_TEMP/graphs/telegram"
+      - name: Receive pub graph
+        env:
+          PAYLOAD: ${{ needs.web.outputs.payload }}
+          CHECKSUM: ${{ needs.web.outputs.checksum }}
+        run: python3 scripts/ci/wire.py unpack "$RUNNER_TEMP/graphs/pub"
       - name: Verify graph provenance and inventory then query live OSV
         env:
           ANDROID_GRAPH: ${{ needs.android.outputs.graph }}
@@ -336,8 +409,11 @@ jobs:
             cd "$RUNNER_TEMP/eatland-dependency-evidence"
             find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
           fi
-      - name: Upload bounded dependency evidence
-        if: ${{ always() }}
+      - id: evidence
+        if: always()
+        run: python3 scripts/ci/wire.py pack "$RUNNER_TEMP/eatland-dependency-evidence"
+      - name: Preserve local dependency diagnostics on failure
+        if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dependency-evidence-${{ github.sha }}-${{ github.run_attempt }}
@@ -351,14 +427,59 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Reject incomplete dependencies before checkout
+      - name: Require public checks before checkout
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
-        run: jq -e 'length == 6 and all(. == "success")' <<< "$RESULTS"
+          PUBLIC_RESULT: ${{ needs.public-tree.result }}
+        run: test "$PUBLIC_RESULT" = success
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Require all jobs and identical APK manifests
+      - name: Recover runtime evidence
+        if: always() && needs.public-tree.result == 'success' && needs.runtime.outputs.payload != ''
         env:
-          REQUIRED_JOBS: ${{ toJSON(needs) }}
-        run: python3 scripts/ci/gate.py
+          PAYLOAD: ${{ needs.runtime.outputs.payload }}
+          CHECKSUM: ${{ needs.runtime.outputs.checksum }}
+        run: |
+          python3 scripts/ci/wire.py unpack "$RUNNER_TEMP/proof/runtime"
+          PYTHONPATH=scripts/ci python3 -c 'from pathlib import Path; import sys; from gate import check_sums; check_sums(Path(sys.argv[1]))' "$RUNNER_TEMP/proof/runtime"
+      - name: Recover audit evidence
+        if: always() && needs.public-tree.result == 'success' && needs.audit.outputs.payload != ''
+        env:
+          PAYLOAD: ${{ needs.audit.outputs.payload }}
+          CHECKSUM: ${{ needs.audit.outputs.checksum }}
+        run: |
+          python3 scripts/ci/wire.py unpack "$RUNNER_TEMP/proof/audit"
+          PYTHONPATH=scripts/ci python3 -c 'from pathlib import Path; import sys; from gate import check_sums; check_sums(Path(sys.argv[1]))' "$RUNNER_TEMP/proof/audit"
+      - name: Archive current evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proof
+          if-no-files-found: error
+          retention-days: 7
+      - name: Require all jobs, products, evidence and identical APK manifests
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+          ANDROID_GRAPH: ${{ needs.android.outputs.graph }}
+          TELEGRAM_GRAPH: ${{ needs.telegram.outputs.graph }}
+          PUB_GRAPH: ${{ needs.web.outputs.graph }}
+          SENT: ${{ needs.android.outputs.apk }}
+          RECEIVED: ${{ needs.runtime.outputs.received }}
+          PUBLIC_TREE_RESULT: ${{ needs.public-tree.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+          WEB_RESULT: ${{ needs.web.result }}
+          TELEGRAM_RESULT: ${{ needs.telegram.result }}
+          RUNTIME_RESULT: ${{ needs.runtime.result }}
+          AUDIT_RESULT: ${{ needs.audit.result }}
+          ANDROID_PRODUCT: ${{ needs.android.outputs.product }}
+          ANDROID_ID: ${{ needs.android.outputs.artifact }}
+          WEB_PRODUCT: ${{ needs.web.outputs.product }}
+          WEB_ID: ${{ needs.web.outputs.artifact }}
+          TELEGRAM_PRODUCT: ${{ needs.telegram.outputs.product }}
+          TELEGRAM_ID: ${{ needs.telegram.outputs.artifact }}
+        run: |
+          jq -e 'length == 6 and all(. == "success")' <<< "$RESULTS"
+          test -s "$RUNNER_TEMP/proof/audit/osv.json"
+          grep -Fx PASS "$RUNNER_TEMP/proof/runtime/result.txt"
+          python3 scripts/ci/gate.py
