@@ -4,14 +4,13 @@
 
 - Public repository is `RomanSachkovskiy/EatLand`.
 - INFRA-01 has an independent technical recommendation. Formal acceptance is pending.
-- Published main is 289e22aadc848d7c53179df1328cc0fbf89ac71a and GitHub Verified.
-- [Run 50364438623](https://github.com/RomanSachkovskiy/EatLand/actions/runs/50364438623)
-  confirmed ADB and Android boot. Telegram and public-tree passed. The two
-  product scans blocked packaging on the Telegram pattern inside Flutter
-  engine files. Live OSV was skipped and the runtime could not install the APK.
-- The next candidate requires an exact match to verified engine bytes before
-  ignoring that single heuristic. Hosted confirmation is pending. P08 has
-  not started.
+- Published main is b4b7886f5bc8ae97014ee26b1fc76a662e33b055 and GitHub Verified.
+- [Run 50369493271](https://github.com/RomanSachkovskiy/EatLand/actions/runs/50369493271)
+  verified the Flutter engine bytes and passed Web and Telegram. Android
+  packaging stopped at the AAPT2 extractNativeLibs format check.
+- The next candidate parses the compiled AAPT2 boolean and retains JNI
+  compatibility, alignment and debug signing checks. APK installation,
+  full Android runtime and live OSV remain pending. P08 has not started.
 - See [measurements and remaining decisions](evidence/infra-01.2/README.md).
 - Use current remote refs and index state at session start.
 - New candidates need local checks and a fresh CI result after publication.

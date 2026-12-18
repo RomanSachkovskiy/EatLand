@@ -71,6 +71,25 @@ def native_library(data, abi):
         raise ValueError(f"ELF has no file-backed load segment for {abi}")
 
 
+def check_native_extraction(layout, native_methods):
+    # aapt2 prints qualified attribute names and PrettyPrint renders compiled
+    # booleans as true/false. A raw string is optional and is never authoritative.
+    attributes = re.findall(r"^\s*A: (\S*?:extractNativeLibs(?:\([^)]*\))?)=(.*)$", layout, re.M)
+    android = [value for name, value in attributes if name.startswith((
+        "http://schemas.android.com/apk/res/android:", "android:",
+    ))]
+    if len(android) > 1:
+        raise ValueError("Duplicate Android extractNativeLibs attribute")
+    if not android:
+        return
+    value = re.fullmatch(r'(true|false)(?: \(Raw: "(true|false)"\))?', android[0])
+    if not value or value[2] is not None and value[1] != value[2]:
+        raise ValueError("Invalid compiled Android extractNativeLibs boolean")
+    if value[1] == "false" and zipfile.ZIP_DEFLATED in native_methods:
+        raise ValueError("Compressed JNI cannot be installed with android:extractNativeLibs=false")
+    print(f"Android extractNativeLibs verified: {value[1]}")
+
+
 def android_tools(path, sdk, keystore, native_methods):
     tools = sdk / "build-tools/36.0.0"
     badging = subprocess.check_output([tools / "aapt2", "dump", "badging", path], text=True)
@@ -83,10 +102,7 @@ def android_tools(path, sdk, keystore, native_methods):
             or permissions - {"android.permission.INTERNET", "eatland.client.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
             or not re.search(r"^application-debuggable\s*$", badging, re.M)):
         raise ValueError("Unexpected Android manifest identity, permissions or variant")
-    extract = re.findall(r"android:extractNativeLibs\([^)]*\)=\(type 0x12\)0x([0-9a-f]+)", layout)
-    if ("android:extractNativeLibs" in layout and len(extract) != 1
-            or native_methods != {zipfile.ZIP_STORED} and extract and int(extract[0], 16) == 0):
-        raise ValueError("Native compression contradicts Android manifest")
+    check_native_extraction(layout, native_methods)
     subprocess.run([tools / "zipalign", "-c", "-P", "16", "4", path], check=True)
     signed = subprocess.check_output([tools / "apksigner", "verify", "--print-certs", path], text=True)
     signers = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})", signed)
