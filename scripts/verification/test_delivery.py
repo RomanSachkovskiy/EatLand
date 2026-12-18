@@ -131,8 +131,37 @@ class DeliveryTests(unittest.TestCase):
             gate.evidence(self.root, current, "unused", {}, "push", {})
 
     def test_secret_marker(self):
-        with self.assertRaises(ValueError):
-            products.check_content(b"ghp_" + b"A" * 36)
+        variants = {
+            "github-token": b"ghp_" + b"A" * 36,
+            "github-fine-grained-token": b"github_pat_" + b"A" * 22 + b"_" + b"B" * 59,
+            "telegram-bot-token": b"123456789:" + b"A" * 35,
+            "private-key-header": b"-----BEGIN " + b"RSA PRIVATE KEY-----",
+        }
+        for rule, token in variants.items():
+            with self.subTest(rule=rule), self.assertRaises(ValueError) as failure:
+                products.check_content(token, "public-assets/example.bin")
+            message = str(failure.exception)
+            self.assertIn(rule, message)
+            self.assertIn("public-assets/example.bin", message)
+            self.assertNotIn(token.decode(), message)
+            with self.assertRaisesRegex(ValueError, "redacted path"):
+                products.check_content(token, token.decode())
+        products.check_content(b"example prefix: " + b"github_pat_" + b" (no token)")
+
+    def test_product_inventory_and_apk_fail_closed_with_entry_diagnostics(self):
+        token = b"ghp_" + b"A" * 36
+        web = self.root / "web-scan"
+        web.mkdir()
+        (web / "main.js").write_bytes(token)
+        with self.assertRaisesRegex(ValueError, "github-token, entry main.js"):
+            products.inventory(web)
+        apk = self.root / "build.apk"
+        with zipfile.ZipFile(apk, "w") as archive:
+            archive.writestr("AndroidManifest.xml", b"fixture")
+            archive.writestr("classes.dex", b"fixture")
+            archive.writestr("assets/blob", token)
+        with self.assertRaisesRegex(ValueError, "github-token, entry assets/blob"):
+            products.inspect_apk(apk, products.ABIS)
 
     def test_product_receipts(self):
         env = {}

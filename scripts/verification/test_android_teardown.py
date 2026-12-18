@@ -37,6 +37,20 @@ trap finish EXIT
             self.assertFalse((folder / "avd").exists())
             return result, logs
 
+    def test_adb_uses_supported_loopback_socket_and_reports_safe_failure(self):
+        result, logs = self.teardown_probe(r"""
+configure_adb_socket
+[[ $ADB_SERVER_SOCKET == tcp:localhost:42424 ]]
+[[ $ANDROID_ADB_SERVER_PORT == 42424 ]]
+printf '%s\n' 'listening on specified hostname currently unsupported' \
+  'raw log should not enter evidence' > "$temporary/adb.log"
+record_adb_start_failure process-exited
+""")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(logs["adb-start.txt"], "adb_start_failure=unsupported-listen-host\n")
+        self.assertNotIn("raw log", result.stderr)
+        self.assertNotIn("adb.log", logs)
+
     def test_adb_failure_timeout_and_inconclusive_probe_fail_closed(self):
         for command_exit in (99, 124):
             with self.subTest(command_exit=command_exit):

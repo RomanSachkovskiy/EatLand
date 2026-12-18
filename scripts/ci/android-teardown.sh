@@ -1,4 +1,22 @@
 # Sourced by the Android smoke step and exercised by the local CI tests.
+configure_adb_socket() {
+  export ANDROID_ADB_SERVER_PORT="$adb_port"
+  # ADB's server socket parser recognizes localhost for loopback binds.
+  export ADB_SERVER_SOCKET="tcp:localhost:$adb_port"
+}
+
+record_adb_start_failure() {
+  local detail=$1
+  if grep -Fq 'listening on specified hostname currently unsupported' "$temporary/adb.log"; then
+    detail=unsupported-listen-host
+  elif grep -Fq 'Address already in use' "$temporary/adb.log"; then
+    detail=address-in-use
+  fi
+  # Preserve only fixed diagnostic labels, never the raw server log.
+  printf 'adb_start_failure=%s\n' "$detail" > "$evidence/adb-start.txt"
+  echo "Could not confirm ownership of the ADB listener ($detail)." >&2
+}
+
 adb_listener() {
   timeout --kill-after=1 2 ss -Hltnp "sport = :$adb_port"
 }

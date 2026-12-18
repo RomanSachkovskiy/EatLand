@@ -35,8 +35,7 @@ printf 'no\n' | timeout 30 "$ANDROID_HOME/cmdline-tools/19.0/bin/avdmanager" cre
   --name eatland-smoke --package 'system-images;android-36;default;x86_64' --device pixel
 # Keep ADB in a foreground process group on a dedicated loopback listener.
 adb_port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-export ANDROID_ADB_SERVER_PORT="$adb_port"
-export ADB_SERVER_SOCKET="tcp:127.0.0.1:$adb_port"
+configure_adb_socket
 stage=adb
 listener=$(adb_listener)
 [[ -z $listener ]]
@@ -46,8 +45,14 @@ start_deadline=$((SECONDS + 15))
 while :; do
   listener=$(adb_listener)
   if [[ $listener == *"pid=$adb_pid,"* ]]; then break; fi
-  if [[ -n $listener ]] || ! kill -0 "$adb_pid" 2>/dev/null || (( SECONDS >= start_deadline )); then
-    echo 'Could not confirm ownership of the ADB listener.' >&2
+  if [[ -n $listener ]]; then
+    record_adb_start_failure foreign-listener
+    exit 1
+  elif ! kill -0 "$adb_pid" 2>/dev/null; then
+    record_adb_start_failure process-exited
+    exit 1
+  elif (( SECONDS >= start_deadline )); then
+    record_adb_start_failure readiness-timeout
     exit 1
   fi
   sleep .1

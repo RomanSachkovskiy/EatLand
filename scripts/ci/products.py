@@ -15,11 +15,23 @@ from transfer import context, digest, read_json
 ABIS = {"armeabi-v7a", "arm64-v8a", "x86_64"}
 
 
-def check_content(data):
-    if (b"-----BEGIN " + b"PRIVATE KEY-----" in data or b"-----BEGIN " + b"OPENSSH PRIVATE KEY-----" in data
-            or b"github_pat_" in data or re.search(rb"gh[pousr]_[A-Za-z0-9_]{30,}", data)
-            or re.search(rb"[0-9]{6,12}:[A-Za-z0-9_-]{30,}", data)):
-        raise ValueError("Possible credential in product")
+CREDENTIAL_MARKERS = {
+    "private-key-header": re.compile(rb"-----BEGIN (?:OPENSSH |RSA |EC |DSA |ENCRYPTED )?PRIVATE KEY-----"),
+    "github-token": re.compile(rb"gh[pousr]_[A-Za-z0-9]{30,}"),
+    # A provider's prefix in documentation or generated resources is not itself a token.
+    "github-fine-grained-token": re.compile(rb"github_pat_[A-Za-z0-9_]{40,}"),
+    "telegram-bot-token": re.compile(rb"[0-9]{6,12}:[A-Za-z0-9_-]{30,}"),
+}
+
+
+def check_content(data, location="payload"):
+    safe_location = "".join(char if char in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/_.-!"
+                            else "?" for char in location[:180])
+    if any(pattern.search(location.encode("utf-8", errors="replace")) for pattern in CREDENTIAL_MARKERS.values()):
+        safe_location = "<redacted path>"
+    for rule, pattern in CREDENTIAL_MARKERS.items():
+        if pattern.search(data):
+            raise ValueError(f"Possible credential in product ({rule}, entry {safe_location})")
 
 
 ELF_TARGETS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86_64": (2, 62)}
@@ -99,7 +111,7 @@ def inspect_apk(path, expected, sdk=None, keystore=None, compressed=False):
             if any(part in {"", ".", ".."} for part in parts) or "\\" in name:
                 raise ValueError("Invalid APK path")
             data = apk.read(entry)
-            check_content(data)
+            check_content(data, name)
             group = name.split("/")[0]
             if parts[0] == "lib" and not entry.is_dir():
                 if len(parts) != 3 or parts[1] not in expected or not parts[2].endswith(".so"):
@@ -142,13 +154,14 @@ def inventory(root):
         if path.is_symlink() or path.suffix in {".pem", ".key", ".jks", ".keystore"} or path.name.startswith(".env"):
             raise ValueError("Forbidden product entry")
         if path.is_file():
+            name = path.relative_to(root).as_posix()
             if path.suffix == ".jar":
                 with zipfile.ZipFile(path) as jar:
                     for member in jar.infolist():
-                        check_content(jar.read(member))
+                        check_content(jar.read(member), f"{name}!{member.filename}")
             else:
-                check_content(path.read_bytes())
-            files[path.relative_to(root).as_posix()] = dict(bytes=path.stat().st_size, sha256=digest(path))
+                check_content(path.read_bytes(), name)
+            files[name] = dict(bytes=path.stat().st_size, sha256=digest(path))
     return files
 
 
