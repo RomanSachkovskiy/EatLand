@@ -136,6 +136,14 @@ jobs:
           time dart run build_runner build
       - working-directory: apps/eatland
         run: flutter pub get --enforce-lockfile
+      - name: Create an isolated Android debug signing key
+        run: |
+          key_dir="$(mktemp -d "$RUNNER_TEMP/eatland-debug-signing.XXXXXX")"
+          umask 077
+          "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$key_dir/debug.keystore" \
+            -storetype PKCS12 -storepass android -keypass android -alias androiddebugkey \
+            -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 30
+          printf 'EATLAND_DEBUG_KEYSTORE=%s/debug.keystore\n' "$key_dir" >> "$GITHUB_ENV"
       - name: Build current debug APK
         working-directory: apps/eatland
         env:
@@ -181,6 +189,12 @@ jobs:
           for abi in armeabi-v7a arm64-v8a x86_64; do
             python3 ../../scripts/ci/products.py apk "$output/app-$abi-debug.apk" "$abi"
           done
+      - name: Remove the temporary debug signing key
+        if: always()
+        run: |
+          if [[ -n ${EATLAND_DEBUG_KEYSTORE:-} ]]; then
+            rm -- "$EATLAND_DEBUG_KEYSTORE"
+          fi
       - name: Select verified inputs for cache
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold' && (env.PROFILE != 'maven' || github.job != 'web') && steps.prepare.outputs.hit != 'true'
         run: |

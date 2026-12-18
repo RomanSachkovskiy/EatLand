@@ -21,6 +21,16 @@ android {
         packaging.jniLibs.useLegacyPackaging = true
     }
 
+    providers.environmentVariable("EATLAND_DEBUG_KEYSTORE").orNull?.let { path ->
+        signingConfigs.getByName("debug") {
+            storeFile = file(path)
+            storeType = "PKCS12"
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

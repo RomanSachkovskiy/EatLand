@@ -4,13 +4,14 @@
 
 - Public repository is `RomanSachkovskiy/EatLand`.
 - INFRA-01 has an independent technical recommendation. Formal acceptance is pending.
-- Published main is b4b7886f5bc8ae97014ee26b1fc76a662e33b055 and GitHub Verified.
-- [Run 50369493271](https://github.com/RomanSachkovskiy/EatLand/actions/runs/50369493271)
-  verified the Flutter engine bytes and passed Web and Telegram. Android
-  packaging stopped at the AAPT2 extractNativeLibs format check.
-- The next candidate parses the compiled AAPT2 boolean and retains JNI
-  compatibility, alignment and debug signing checks. APK installation,
-  full Android runtime and live OSV remain pending. P08 has not started.
+- Published main is a41fed0ecac60c92e0e553f2847261591edfccc4 and GitHub Verified.
+- [Run 50371775757](https://github.com/RomanSachkovskiy/EatLand/actions/runs/50371775757)
+  passed Web, Telegram, the Flutter engine byte checks and the Android JNI
+  manifest and alignment checks. Packaging stopped when keytool could not
+  export a certificate from the assumed default debug keystore path.
+- The candidate uses one temporary CI debug keystore for both signing and
+  certificate verification. APK installation, Android runtime and live OSV
+  await a new hosted run. P08 has not started.
 - See [measurements and remaining decisions](evidence/infra-01.2/README.md).
 - Use current remote refs and index state at session start.
 - New candidates need local checks and a fresh CI result after publication.

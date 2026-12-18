@@ -114,6 +114,13 @@ def android_tools(path, sdk, keystore, native_methods):
     print("Android manifest, debug certificate and ZIP alignment verified")
 
 
+def debug_keystore():
+    path = os.environ.get("EATLAND_DEBUG_KEYSTORE")
+    if not path or not Path(path).is_file():
+        raise ValueError("Missing the debug keystore configured for the CI build")
+    return Path(path)
+
+
 def inspect_apk(path, expected, sdk=None, keystore=None, compressed=False, engine=None):
     packed, raw = Counter(), Counter()
     engines = set()
@@ -256,7 +263,7 @@ if __name__ == "__main__":
         expected = set(abi) - {"--require-compressed"}
         sdk = Path(os.environ["ANDROID_HOME"])
         gradle_home = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle"))
-        inspect_apk(Path(folder), expected or ABIS, sdk, Path.home() / ".android/debug.keystore",
+        inspect_apk(Path(folder), expected or ABIS, sdk, debug_keystore(),
                     compressed, android_reference(gradle_home, sdk))
     else:
         engine = None

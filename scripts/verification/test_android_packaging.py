@@ -43,6 +43,17 @@ class AndroidPackagingTests(unittest.TestCase):
             products.check_native_extraction(
                 manifest("urn:custom:extractNativeLibs=true", f"{ATTRIBUTE}=false"), {zipfile.ZIP_DEFLATED})
 
+    def test_requires_the_explicit_build_keystore(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "debug.keystore"
+            for setting in ("", str(path), work):
+                with patch.dict(products.os.environ, EATLAND_DEBUG_KEYSTORE=setting), \
+                        self.assertRaisesRegex(ValueError, "configured for the CI build"):
+                    products.debug_keystore()
+            path.touch()
+            with patch.dict(products.os.environ, EATLAND_DEBUG_KEYSTORE=str(path)):
+                self.assertEqual(products.debug_keystore(), path)
+
     def test_packaging_still_checks_manifest_alignment_and_debug_signature(self):
         badging = (
             "package: name='eatland.client'\n"
@@ -62,5 +73,21 @@ class AndroidPackagingTests(unittest.TestCase):
                                        {zipfile.ZIP_DEFLATED})
         self.assertEqual([Path(call.args[0][0]).name for call in output.call_args_list],
                          ["aapt2", "aapt2", "apksigner", "keytool"])
+        self.assertIn(folder / "debug.keystore", output.call_args.args[0])
         self.assertEqual(align.call_args.args[0][1:5], ["-c", "-P", "16", "4"])
         self.assertTrue(align.call_args.kwargs["check"])
+
+    def test_valid_signature_from_another_key_is_rejected(self):
+        badging = (
+            "package: name='eatland.client'\n"
+            "uses-permission: name='android.permission.INTERNET'\n"
+            "launchable-activity: name='eatland.client.MainActivity'\n"
+            "application-debuggable\n"
+        )
+        signed = "Signer #1 certificate SHA-256 digest: " + hashlib.sha256(b"another certificate").hexdigest()
+        with patch.dict(products.os.environ, JAVA_HOME="/unused"), \
+                patch.object(products.subprocess, "check_output",
+                             side_effect=[badging, manifest(f"{ATTRIBUTE}=true"), signed, b"expected"]), \
+                patch.object(products.subprocess, "run"), \
+                self.assertRaisesRegex(ValueError, "current debug build key"):
+            products.android_tools(Path("app.apk"), Path("sdk"), Path("debug.keystore"), {zipfile.ZIP_DEFLATED})
