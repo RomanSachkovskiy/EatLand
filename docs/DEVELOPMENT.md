@@ -115,7 +115,13 @@ Any failed or cancelled run leaves unverified candidates.
 
 - eatland-android contains one universal debug APK and manifest.json.
   Verify its SHA-256 and install with adb install FILE.apk on a compatible
-  test device. A different debug key may prevent an in-place update.
+  test device. Each CI attempt generates and removes its own debug signing
+  key. Android rejects an in-place update of the same package if the signing
+  certificate differs, including when using `adb install -r` with an APK
+  from another attempt. Use a fresh test device or emulator. On a disposable
+  test device, uninstalling `eatland.client` before reinstalling deletes its
+  app data. A stable update path requires a separately approved signing key
+  and distribution process.
   The CI option EATLAND_COMPRESS_JNI=true asks AGP to compress native
   libraries. Installation may require additional extracted storage.
 - eatland-web contains the static root. Run
@@ -131,6 +137,10 @@ Any failed or cancelled run leaves unverified candidates.
   `sha256sum --check SHA256SUMS` inside each. Keep evidence for seven days.
 
 ### Independent download check
+
+Use the [independent verification procedure](VERIFY_DELIVERY.md) on an
+authorized Linux workstation when the Android archive exceeds the Cloud
+attachment limit. It includes the pinned engine references and smoke steps.
 
 Download the four ZIPs from one successful workflow attempt. Obtain the ZIP
 digests from GitHub Actions artifact metadata and the producer graph manifest

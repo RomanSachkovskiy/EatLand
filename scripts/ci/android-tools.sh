@@ -10,15 +10,16 @@ android_hashes="$RUNNER_TEMP/eatland-android-sha256.txt"
 # Google publishes these Linux ZIP checksums in repository2-1.xml.
 install_package() (
   zip=$1 digest=$2 destination=$3
-  python3 scripts/ci/download.py "https://dl.google.com/android/repository/$zip" "$temporary/$zip"
-  printf '%s  %s\n' "$digest" "$temporary/$zip" | sha1sum --check
-  actual=$(sha256sum "$temporary/$zip")
-  actual=${actual%% *}
+  set --
   if [ "${EATLAND_REQUIRE_ANDROID_SHA256:-}" = true ]; then
     expected=$(printf '%s\n' "${EATLAND_ANDROID_ARCHIVE_SHA256:?Missing reviewed Android digests}" |
       awk -v file="$zip" 'NF == 2 && $2 == file { print $1 }')
-    [ "$actual" = "$expected" ] || { printf 'SHA-256 mismatch: %s\n' "$zip" >&2; exit 1; }
+    set -- "$expected"
   fi
+  python3 scripts/ci/download.py "https://dl.google.com/android/repository/$zip" "$temporary/$zip" "$@"
+  printf '%s  %s\n' "$digest" "$temporary/$zip" | sha1sum --check
+  actual=$(sha256sum "$temporary/$zip")
+  actual=${actual%% *}
   printf '%s  %s\n' "$actual" "$zip" >> "$android_hashes"
   unzip -q "$temporary/$zip" -d "$temporary/unpacked"
   set -- "$temporary/unpacked/"*

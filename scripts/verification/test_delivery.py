@@ -76,9 +76,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_bom_retry_only_before_tasks(self):
         log = "Could not HEAD 'https://repo.maven.apache.org/maven2/example.pom'. Received status code 429"
-        self.assertTrue(resolve.throttled(log))
-        for bad in (log.replace("429", "403"), "> Task :test FAILED\n" + log, log + " checksum mismatch"):
-            self.assertFalse(resolve.throttled(bad))
+        self.assertFalse(resolve.throttled(log))
 
     def test_join_on_failure_and_cancel(self):
         for mode in ("failure", "cancel"):

@@ -125,35 +125,38 @@ app_pid=$(device shell pidof -s "$package" | tr -d '\r')
 mark activity-and-app-process
 stage=visible-ui
 deadline=$((SECONDS + 75))
+ui=scripts/ci/android-ui.py
+samples="$temporary/ui-samples.txt"
+: > "$samples"
 while (( SECONDS < deadline )); do
-  if device shell uiautomator dump /data/local/tmp/eatland-smoke.xml >/dev/null 2>&1 &&
-     device exec-out cat /data/local/tmp/eatland-smoke.xml > "$temporary/view.xml" &&
-     python3 - "$temporary/view.xml" "$package" > "$temporary/ui.txt" <<'PY'
-from pathlib import Path
-from xml.etree import ElementTree
-import sys
-try:
-    tree = ElementTree.fromstring(Path(sys.argv[1]).read_bytes())
-except ElementTree.ParseError:
-    sys.exit(1)
-labels = {
-    label.strip() for node in tree.iter("node")
-    if node.get("package") == sys.argv[2] and node.get("bounds") not in (None, "[0,0][0,0]")
-    for attr in ("text", "content-desc")
-    for label in node.get(attr, "").splitlines()
-}
-expected = ("EatLand", "Backend unavailable")
-if not set(expected) <= labels:
-    sys.exit(1)
-print(*expected, sep="\n")
-PY
-  then
-    cp "$temporary/ui.txt" "$evidence/ui.txt"
-    break
+  dump_exit=0
+  device shell 'rm -f /data/local/tmp/eatland-smoke.xml && uiautomator dump /data/local/tmp/eatland-smoke.xml' \
+    > "$temporary/dump.txt" 2>&1 || dump_exit=$?
+  outcome=$(python3 "$ui" dump "$dump_exit" "$temporary/dump.txt")
+  if [[ $outcome == dump-ok || $outcome == dump-no-success-receipt ]]; then
+    printf '%s\n' "$outcome" >> "$samples"
+    if device exec-out cat /data/local/tmp/eatland-smoke.xml > "$temporary/view.xml" 2>/dev/null; then
+      outcome=$(python3 "$ui" hierarchy "$temporary/view.xml")
+    else
+      outcome=hierarchy-read-failed
+    fi
+    if [[ $outcome == pass ]]; then
+      printf 'EatLand\nBackend unavailable\n' > "$evidence/ui.txt"
+      break
+    fi
   fi
+  printf '%s\n' "$outcome" >> "$samples"
   sleep 2
 done
-if [[ ! -s "$evidence/ui.txt" ]]; then echo 'Expected Flutter UI not visible before timeout.' >&2; exit 124; fi
+if [[ ! -s "$evidence/ui.txt" ]]; then
+  pid_exit=0
+  current_pid=$(device shell 'pidof -s eatland.client || test $? -eq 1' 2>/dev/null | tr -d '\r') || pid_exit=$?
+  device shell dumpsys window > "$temporary/windows.txt" 2>/dev/null || true
+  python3 "$ui" diagnostics "$samples" "$temporary/windows.txt" "$app_pid" "$current_pid" "$pid_exit" \
+    > "$evidence/ui-diagnostics.json"
+  echo 'Expected Flutter UI not visible before timeout. See ui-diagnostics.json.' >&2
+  exit 124
+fi
 mark visible-shell-and-unavailable-backend
 stage=observation
 observation_start=$(python3 -c 'import time; print(time.monotonic_ns())')

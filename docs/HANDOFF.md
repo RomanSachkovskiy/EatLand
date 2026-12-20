@@ -4,15 +4,18 @@
 
 - Public repository is `RomanSachkovskiy/EatLand`.
 - INFRA-01 has an independent technical recommendation. Formal acceptance is pending.
-- Published main is a41fed0ecac60c92e0e553f2847261591edfccc4 and GitHub Verified.
-- [Run 50371775757](https://github.com/RomanSachkovskiy/EatLand/actions/runs/50371775757)
-  passed Web, Telegram, the Flutter engine byte checks and the Android JNI
-  manifest and alignment checks. Packaging stopped when keytool could not
-  export a certificate from the assumed default debug keystore path.
-- The candidate uses one temporary CI debug keystore for both signing and
-  certificate verification. APK installation, Android runtime and live OSV
-  await a new hosted run. P08 has not started.
-- See [measurements and remaining decisions](evidence/infra-01.2/README.md).
+- Published main is 2c8684558629e6ddea5e2ad86b44188f568f5c14 and GitHub Verified.
+- [Run 50373759370, attempt 2](https://github.com/RomanSachkovskiy/EatLand/actions/runs/50373759370/attempts/2)
+  passed all seven jobs, including Android APK installation, eight runtime
+  assertions and 149 complete live OSV responses with zero findings.
+- CI uses one temporary debug key per attempt for APK signing and certificate
+  verification. A fresh key prevents in-place updates across attempts.
+- INFRA-01.2 remains PARTIAL. The 90-second target, APK size and independent
+  product verification are tracked in the [verification report](evidence/infra-01.2/FINAL-VERIFICATION.md).
+  The [reliability follow-up](evidence/infra-01.2/RELIABILITY.md) records
+  the controlled cache comparison, the local Android retry and diagnostic
+  candidate, and the proposed temporary debug APK size exception.
+  P08 has not started.
 - Use current remote refs and index state at session start.
 - New candidates need local checks and a fresh CI result after publication.
 

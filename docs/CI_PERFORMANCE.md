@@ -201,9 +201,11 @@ runner, then measures stock universal and split debug APKs after sealing
 the compressed universal file. These follow-up builds share daemon and
 intermediate work. Compare sizes only. Use separate clean dispatches for
 workers 2 vs 4 and confirm the actual worker count in the probe log.
-Profiles tools and maven isolate tool archives and verified Maven inputs.
-Both require a fill before a hit. Normal combines them. Cold bypasses both.
-Count the generator cache restore and save on the public-tree critical path.
+Profiles tools and maven isolate tool archives and verified Maven inputs
+for the client jobs. Both require a fill before a hit. Normal combines them.
+The SHA-256-keyed Generator JAR cache is shared across these three profiles
+on trusted main and verified again on restore. Cold bypasses all caches.
+Count the Generator cache restore and save on the public-tree critical path.
 Run measure.py per cohort and again over the complete ordered series to
 check overlap, titles, attempts and total runner time. Do not mix probes,
 misses, partial reruns or different images into a warm cohort.

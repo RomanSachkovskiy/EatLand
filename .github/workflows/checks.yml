@@ -85,7 +85,7 @@ jobs:
           fi
       - run: python3 -m unittest discover -s scripts/verification -p 'test_*.py' -v
       - id: generator
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (env.PROFILE == 'normal' || env.PROFILE == 'tools')
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.PROFILE != 'cold'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ${{ runner.temp }}/archives/5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00
@@ -183,9 +183,9 @@ jobs:
         working-directory: apps/eatland
         run: |
           output=build/app/outputs/flutter-apk
-          time flutter build apk --debug --no-pub --dart-define=EATLAND_API_ORIGIN=
+          PROBE=false bash ../../scripts/ci/build-android.sh
           python3 ../../scripts/ci/products.py apk "$output/app-debug.apk"
-          time flutter build apk --debug --no-pub --dart-define=EATLAND_API_ORIGIN= --split-per-abi
+          PROBE=false bash ../../scripts/ci/build-android.sh --split-per-abi
           for abi in armeabi-v7a arm64-v8a x86_64; do
             python3 ../../scripts/ci/products.py apk "$output/app-$abi-debug.apk" "$abi"
           done
@@ -307,7 +307,7 @@ jobs:
           grep -Fx 'Gradle 8.14.4' "$RUNNER_TEMP/telegram-version.txt"
           mkdir "$RUNNER_TEMP/telegram"
           EATLAND_GRAPH_OUTPUT="$RUNNER_TEMP/telegram/telegram-dependencies.json" \
-            python3 ../../scripts/ci/resolve.py ./gradlew --no-daemon --no-build-cache --dependency-verification strict \
+            python3 ../../scripts/ci/resolve.py ./gradlew --console=plain --no-daemon --no-build-cache --dependency-verification strict \
             -I "$GITHUB_WORKSPACE/scripts/ci/dependencies.init.gradle" \
             :sdk:check check build installDist run --args=--check eatlandResolvedDependencies
       - run: python3 scripts/ci/products.py telegram apps/telegram/build/install/eatland-telegram

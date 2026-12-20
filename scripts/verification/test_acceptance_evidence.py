@@ -242,6 +242,35 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(list((stage / ".toolchains").iterdir()), [])
         self.assertEqual(list((runner / "archives").iterdir()), [])
 
+    def test_maven_profile_reuses_only_verified_generator_cache(self):
+        stage = self.root / "install"
+        (stage / "scripts").mkdir(parents=True)
+        setup = stage / "scripts/setup-ci"
+        content = b"synthetic generator jar"
+        checksum = hashlib.sha256(content).hexdigest()
+        reviewed = "5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00"
+        setup.write_text((gate.AUDIT_SCRIPT.parents[1] / "setup-ci").read_text().replace(reviewed, checksum))
+        runner = stage / "runner"
+        cache = runner / "archives" / checksum
+        cache.parent.mkdir(parents=True)
+        cache.write_bytes(content)
+        env = dict(os.environ, GITHUB_ACTIONS="true", RUNNER_TEMP=str(runner), PROFILE="maven")
+        for key in ("EATLAND_SIGNING_BUNDLE_V1", "MOON_SIGNING_BUNDLE_V1"):
+            env.pop(key, None)
+        command = ["bash", str(setup), "generator"]
+        installed = stage / ".toolchains/openapi-generator.jar"
+        # No downloader in the fixture. A hit can succeed only by using the exact cache bytes.
+        subprocess.run(command, cwd=stage, env=env, capture_output=True, check=True)
+        self.assertEqual(installed.read_bytes(), content)
+        installed.unlink()
+        result = subprocess.run(command, cwd=stage, env=dict(env, PROFILE="cold"), capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(installed.exists())
+        cache.write_bytes(b"corrupt")
+        result = subprocess.run(command, cwd=stage, env=env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(installed.exists())
+
 
     def test_offline_verifier_rejects_apk_variant_and_binding(self):
         verify_android = runpy.run_path(str(gate.AUDIT_SCRIPT.with_name("verify-delivery.py")))["verify_android"]

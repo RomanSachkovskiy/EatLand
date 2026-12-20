@@ -18,18 +18,22 @@ download() {
   file=$3
   printf '%s' "$checksum" | grep -Eq '^[0-9a-f]{64}$'
   cached="${RUNNER_TEMP:-$temporary}/archives/$checksum"
-  if [ "${PROFILE:-}" != maven ] && [ -f "$cached" ] && [ ! -L "$cached" ] &&
+  if [ "$use_archive_cache" = true ] && [ -f "$cached" ] && [ ! -L "$cached" ] &&
       printf '%s  %s\n' "$checksum" "$cached" | sha256sum --check; then
     ln "$cached" "$file" || cp "$cached" "$file"
     printf '%s  %s\n' "$checksum" "$file" | sha256sum --check
     return
   fi
-  python3 scripts/ci/download.py "$url" "$file"
+  python3 scripts/ci/download.py "$url" "$file" "$checksum"
   printf '%s  %s\n' "$checksum" "$file" | sha256sum --check
-  if [ "${PROFILE:-}" != maven ] && [ -d "${RUNNER_TEMP:-$temporary}/archives" ]; then
+  if [ "$use_archive_cache" = true ] && [ -d "${RUNNER_TEMP:-$temporary}/archives" ]; then
     ln -f "$file" "$cached" || cp "$file" "$cached"
   fi
 }
+use_archive_cache=false
+if [ "${PROFILE:-}" != cold ] && { [ "${PROFILE:-}" != maven ] || [ "${1:-}" = generator ]; }; then
+  use_archive_cache=true
+fi
 case "${1:-}" in
   flutter)
     download https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.3-stable.tar.xz \
