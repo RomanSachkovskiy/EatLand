@@ -1,14 +1,13 @@
 # Public client roadmap
 
-INFRA-01 establishes Android and Web build infrastructure, the Telegram JVM
-process, the public API projection and client SDKs. Product development follows
-the separate project roadmap and acceptance gates. The reviewed INFRA-01 baseline passed strict CI and Android runtime.
-Formal acceptance belongs to the owner. INFRA-01.2 is testing CI reliability,
-90-second completion, a universal debug APK up to 70,000,000 bytes and
-usable Web and JVM downloads. Local review corrections cover CI evidence, native
-APK inspection, transport and product checks. The second audit corrections add
-verified Android teardown, shared product validation and ELF load segment checks.
-Hosted checks are pending. P08 has not started. [Measurement plan](CI_PERFORMANCE.md)
+| Milestone | Status | Scope |
+|---|---|---|
+| INFRA-01 and INFRA-01.2 | **ACCEPTED WITH EXCEPTIONS** | Signed Android, Web and Telegram infrastructure, approved public API, SDKs and reproducible CI. [Owner decision](evidence/infra-01.2/OWNER-ACCEPTANCE.md) |
+| INFRA-01.3 | NOT_STARTED | Separate Android size and CI optimization milestone with targets of 70,000,000 APK bytes and 90 seconds for the complete CI. [Measurement plan](CI_PERFORMANCE.md) |
+| Android Offline First architecture | PENDING_OWNER | Architecture approval before Android product implementation. [Proposal](ANDROID_OFFLINE_FIRST_PLAN.md) |
+
+Independent Android ZIP and CanvasKit verification remains open. P08 has not
+started. Central project scope and stage ordering remain in the project roadmap.
 
 Retain these client design directions for the product work:
 

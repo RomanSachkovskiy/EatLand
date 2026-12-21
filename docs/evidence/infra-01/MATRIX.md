@@ -1,5 +1,10 @@
 # INFRA-01 task matrix
 
+This is the historical baseline matrix. The
+[accepted matrix for the final SHA](ACCEPTED-MATRIX.md) records the owner's
+**ACCEPTED WITH EXCEPTIONS** decision, the updated hosted evidence and open
+independent verification.
+
 Published results refer to HEAD `f4fed2618f9b36799592b7cfa9125a7d90bb33be`,
 TREE `ef6170093d1f9b916e5c81b775dc0ce64c06b363`, run `49900923118`,
 attempt 1, event `push`. Candidate verification is separate. Local tests,

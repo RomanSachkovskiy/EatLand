@@ -3,19 +3,22 @@
 ## Current stage
 
 - Public repository is `RomanSachkovskiy/EatLand`.
-- INFRA-01 has an independent technical recommendation. Formal acceptance is pending.
-- Published main is 2c8684558629e6ddea5e2ad86b44188f568f5c14 and GitHub Verified.
-- [Run 50373759370, attempt 2](https://github.com/RomanSachkovskiy/EatLand/actions/runs/50373759370/attempts/2)
-  passed all seven jobs, including Android APK installation, eight runtime
-  assertions and 149 complete live OSV responses with zero findings.
+- INFRA-01 and INFRA-01.2 are **ACCEPTED WITH EXCEPTIONS** at GitHub
+  Verified SHA `ec48ed35e0c23fc77099df43883f26b4fe823c7b` and TREE
+  `4c3236b6866a1293af87c16c121043eaacaa0953`.
+  [Owner decision and matrices](evidence/infra-01.2/OWNER-ACCEPTANCE.md)
+- Cold (355 s) and the repeated mixed-cache Normal (333 s) passed all seven
+  jobs on that SHA. The initial push failed on recurring Maven Central 429
+  after one authorized retry. The accepted universal debug APK is
+  84,202,133 bytes with all three ABIs.
 - CI uses one temporary debug key per attempt for APK signing and certificate
   verification. A fresh key prevents in-place updates across attempts.
-- INFRA-01.2 remains PARTIAL. The 90-second target, APK size and independent
-  product verification are tracked in the [verification report](evidence/infra-01.2/FINAL-VERIFICATION.md).
-  The [reliability follow-up](evidence/infra-01.2/RELIABILITY.md) records
-  the controlled cache comparison, the local Android retry and diagnostic
-  candidate, and the proposed temporary debug APK size exception.
-  P08 has not started.
+- The temporary 85,000,000-byte universal debug APK limit expires when
+  Android optimization starts or at first release, whichever is earlier.
+  The 70,000,000-byte and 90-second targets move to the separate INFRA-01.3
+  milestone. Independent Android ZIP and CanvasKit verification remains open.
+- [Android Offline First](ANDROID_OFFLINE_FIRST_PLAN.md) is a proposal
+  awaiting architecture approval. Product implementation and P08 have not started.
 - Use current remote refs and index state at session start.
 - New candidates need local checks and a fresh CI result after publication.
 

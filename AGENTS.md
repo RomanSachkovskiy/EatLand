@@ -69,6 +69,10 @@ owner. See [CI performance](docs/CI_PERFORMANCE.md).
 Keep successful run downloads to usable products and one compact seven-day
 evidence archive. Verify the exact universal debug APK on x86_64. Measure
 raw APK bytes against 70,000,000 and obtain an owner decision on deviations.
+The [owner's temporary exception](docs/evidence/infra-01.2/OWNER-ACCEPTANCE.md)
+permits up to 85,000,000 bytes for the universal debug APK with all three
+ABIs until Android optimization starts or the first release, whichever is
+earlier. The full CI gate remains mandatory.
 Report APK mode, ABIs, Web and JVM payload bytes, ZIP sizes, hashes, speed
 and failures. Flag growth against comparable builds and investigate it.
 Web, JVM and cache sizes have no fixed budget. Count only complete green
