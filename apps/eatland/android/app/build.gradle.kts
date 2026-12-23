@@ -48,7 +48,9 @@ if (providers.gradleProperty("eatlandSqlCipherCandidate").orNull == "true") {
     android.sourceSets.getByName("androidTest").java.srcDir("src/candidateTest/java")
     android.defaultConfig.testInstrumentationRunner = "eatland.client.StorageChecks"
     dependencies {
-        add("debugImplementation", "net.zetetic:sqlcipher-android:4.22.0")
+        // SQLCipher exposes SupportSQLiteDatabase but declares SQLite at runtime.
+        add("implementation", "androidx.sqlite:sqlite:2.7.0")
+        add("implementation", "net.zetetic:sqlcipher-android:4.22.0")
     }
 } else {
     android.sourceSets.getByName("debug").java.srcDir("src/disabled/java")
