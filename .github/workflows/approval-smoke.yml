@@ -1,0 +1,411 @@
+name: Public approval smoke
+on:
+  issue_comment:
+    types: [created]
+
+# Public data only. No checkout or deployment operations.
+permissions: {}
+env:
+  ACTOR: ${{ vars.SMOKE_ACTOR_ID }}
+  # Pin the exact approved main HEAD for one smoke only. Clear after the run.
+  PIN: ${{ vars.SMOKE_WORKFLOW_SHA }}
+  SHA: ${{ github.workflow_sha }}
+  REF: ${{ github.ref }}
+  WORKFLOW_REF: ${{ github.workflow_ref }}
+  EVENT: ${{ github.event_name }}
+  RUN: ${{ github.run_id }}
+  ATTEMPT: ${{ github.run_attempt }}
+  ACTUAL_ACTOR: ${{ github.actor_id }}
+
+jobs:
+  review:
+    name: 1 - Synthetic COMMIT request
+    if: >-
+      github.repository == 'RomanSachkovskiy/EatLand' &&
+      github.repository_id == '1496703605' &&
+      github.event.action == 'created' &&
+      !github.event.issue.pull_request &&
+      github.ref == 'refs/heads/main' &&
+      github.event.issue.user.id == 372924952 &&
+      github.event.comment.user.id == 372924952 &&
+      startsWith(github.event.comment.body, 'READY G03.2 ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs: &request
+      binding: ${{ steps.verify.outputs.binding }}
+      requested: ${{ steps.verify.outputs.requested }}
+      request_id: ${{ steps.verify.outputs.request_id }}
+    steps: &checks
+      - name: Validate fixture, policy and current gate
+        id: verify
+        shell: python3 -IBS {0}
+        env:
+          REVIEW_ACCESS: ${{ github.job != 'review' && github.token || '' }}
+        run: |
+          """Public fixed fixture only. No checkout, Git operations or candidate code."""
+          import base64
+          import hashlib
+          import http.client
+          import json
+          import os
+          import re
+          import sys
+          import time
+          from datetime import datetime, timezone
+
+          REPO = "RomanSachkovskiy/EatLand"
+          ROOT = "/repos/" + REPO
+          ISSUES = ROOT + "/issues"
+          API = "https://api.github.com"
+          WEB = "https://github.com/" + REPO
+          TITLE = "Public transport smoke"
+          MARK = "READY G03.2 "
+          SIZE = 262144
+          DIGEST = "8e2c47e804eec24db72c778daad888b38a89ff049cd3acae2371289e48e4d5c1"
+          TTL = 600
+          LIMIT = 48000
+          RID = 1496703605
+          OWNER = 84938597
+          BOT = 372924952
+          LOGIN = "eatland-intake-84938597[bot]"
+          APP = 6369477
+          INSTALLATION = 196731301
+          TARGETS = {
+              "APPROVAL_COMMIT": (31943564763, 72372177),
+              "APPROVAL_PUSH": (31943564779, 72372176),
+          }
+          NAMES = tuple(TARGETS)
+          POLICIES = tuple(pair[1] for pair in TARGETS.values())
+
+
+          def target_ids():
+              return tuple(pair[0] for pair in TARGETS.values())
+
+
+          def check_target(rid, sha):
+              need(number(rid) == RID and re.fullmatch("[0-9a-f]{40}", sha))
+              need(sha != "0"*40)
+
+
+          def need(ok):
+              if not ok:
+                  raise ValueError("smoke validation failed")
+
+
+          def number(value):
+              need(type(value) is int and 0 < value < 2**63)
+              return value
+
+
+          def parse(value):
+              need(re.fullmatch(r"[1-9][0-9]{0,18}", value))
+              return number(int(value))
+
+
+          def canon(data):
+              return json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+
+          def parts():
+              raw = hashlib.shake_256(b"G03.2 synthetic bytes").digest(SIZE)
+              need(digest(raw) == DIGEST)
+              data = base64.b64encode(raw).decode("ascii")
+              width = 47976
+              count = (len(data)+width-1)//width
+              need(count == 8 and count <= 64)
+              return [f"G03.2:{i+1:02d}/{count:02d}:" + data[i*width:(i+1)*width]
+                      for i in range(count)]
+
+
+          def rest(path):
+              # No links taken from API responses. HTTPSConnection never follows redirects.
+              headers = {"Accept":"application/vnd.github+json", "User-Agent":"EatLand-approval-smoke",
+                         "X-GitHub-Api-Version":"2022-11-28"}
+              need(re.fullmatch(re.escape(ROOT)+r"(?:/[A-Za-z0-9_-]+)*", path))
+              if "/actions/" in path:
+                  run = parse(os.environ["RUN"])
+                  need(path == f"{ROOT}/actions/runs/{run}/approvals")
+                  need(os.environ["GITHUB_JOB"] in ("commit_gate", "push_gate"))
+                  access = os.environ.pop("REVIEW_ACCESS")
+                  need(bool(access))
+                  headers["Authorization"] = "Bearer " + access
+              conn = http.client.HTTPSConnection("api.github.com", timeout=12)
+              try:
+                  conn.request("GET", path, headers=headers)
+                  response = conn.getresponse()
+                  need(response.status == 200 and not response.getheader("Location"))
+                  need(not response.getheader("Retry-After"))
+                  need(all(h not in response.headers for h in ("Link", "Location", "Content-Range", "Retry-After")))
+                  need(response.headers.get_content_type() == "application/json")
+                  data = response.read(1048577)
+                  need(len(data) <= 1048576)
+                  return json.loads(data)
+              finally:
+                  conn.close()
+
+
+          def repo_check(repo, rid):
+              need(number(rid) == RID)
+              need(number(repo["id"]) == rid and repo["full_name"] == REPO)
+              owner = repo["owner"]
+              need(number(owner["id"]) == OWNER and owner["login"] == "RomanSachkovskiy" and owner["type"] == "User")
+              need(repo["private"] is False and repo["default_branch"] == "main")
+              need(repo["url"] == API + ROOT and repo["html_url"] == WEB)
+
+
+          def bot(user):
+              need(number(user["id"]) == BOT and user["login"] == LOGIN and user["type"] == "Bot")
+
+
+          def authored(obj, actor):
+              need(number(actor) == BOT)
+              bot(obj["user"])
+              app = obj.get("performed_via_github_app")
+              if app is not None:
+                  need(number(app["id"]) == APP)
+
+
+          def main_tip(sha):
+              ref = rest(ROOT + "/git/ref/heads/main")
+              need(ref["ref"] == "refs/heads/main" and ref["object"]["type"] == "commit")
+              need(ref["object"]["sha"] == sha)
+
+
+          def issue_check(issue, actor, n):
+              need("pull_request" not in issue and issue["state"] == "open")
+              need(issue["title"] == TITLE and number(issue["number"]) == n)
+              authored(issue, actor)
+              url = f"{API}{ISSUES}/{n}"
+              need(issue["url"] == url and issue["repository_url"] == API+ROOT)
+              need(issue["comments_url"] == url+"/comments" and issue["html_url"] == f"{WEB}/issues/{n}")
+              return number(issue["id"])
+
+
+          def comment_check(row, actor, n, cid):
+              authored(row, actor)
+              need(number(row["id"]) == cid)
+              need(row["url"] == f"{API}{ISSUES}/comments/{cid}")
+              need(row["issue_url"] == f"{API}{ISSUES}/{n}")
+              need(row["html_url"] == f"{WEB}/issues/{n}#issuecomment-{cid}")
+              body = row["body"]
+              need(type(body) is str and body.isascii() and 0 < len(body) <= LIMIT)
+              need(row["created_at"] == row["updated_at"])
+              return body
+
+
+          def ready(rid, actor, n, iid, ids, sha):
+              check_target(rid, sha)
+              need(len(ids) == 8 and len(set(ids)) == 8)
+              return MARK + canon(dict(repository_id=rid, actor_id=actor, issue=n, issue_id=iid,
+                                       app_id=APP, expected_installation=INSTALLATION,
+                                       workflow_sha=sha, environments=target_ids(), policies=POLICIES,
+                                       ids=[number(i) for i in ids], size=SIZE, sha256=DIGEST))
+
+
+          def epoch(s):
+              return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+          def policy(name, eid, owner):
+              expected, policy_id = TARGETS[name]
+              need(number(eid) == expected and number(owner) == OWNER)
+              path = ROOT + "/environments/" + name
+              env = rest(path)
+              need(number(env["id"]) == eid and env["name"] == name)
+              need(env["can_admins_bypass"] is False)
+              rules = [r for r in env["protection_rules"] if r["type"] == "required_reviewers"]
+              need(len(rules) == 1 and rules[0]["prevent_self_review"] is True)
+              reviewer, = rules[0]["reviewers"]
+              need(reviewer["type"] == "User" and number(reviewer["reviewer"]["id"]) == owner)
+              need(reviewer["reviewer"]["login"] == "RomanSachkovskiy" and reviewer["reviewer"]["type"] == "User")
+              branches = env["deployment_branch_policy"]
+              need(branches["custom_branch_policies"] is True and branches["protected_branches"] is False)
+              listing = rest(path+"/deployment-branch-policies")
+              need(number(listing["total_count"]) == 1)
+              branch, = listing["branch_policies"]
+              need(number(branch["id"]) == policy_id)
+              need(branch["type"] == "branch" and branch["name"] == "main")
+
+
+          def decisions(run, owner, eids, step):
+              if not step:
+                  return
+              history = rest(f"{ROOT}/actions/runs/{run}/approvals")
+              need(type(history) is list and len(history) == step)
+              approved = set()
+              for entry in history:
+                  need(entry["state"].lower() == "approved" and number(entry["user"]["id"]) == owner)
+                  environment, = entry["environments"]
+                  approved.add((environment["name"], number(environment["id"])))
+              need(approved == set(zip(NAMES[:step], eids[:step])))
+
+
+          def verify(step, event, config):
+              need(step in (0,1,2))
+              rid, owner, eids = RID, OWNER, target_ids()
+              commit_id, push_id = eids
+              actor, run = parse(config["ACTOR"]), parse(config["RUN"])
+              need(actor == BOT and parse(config["GITHUB_REPOSITORY_ID"]) == rid)
+              sha = config["SHA"]
+              need(re.fullmatch("[0-9a-f]{40}", sha) and sha == config["PIN"] == config["GITHUB_SHA"])
+              need(config["ATTEMPT"] == "1" and config["REF"] == "refs/heads/main")
+              need(config["WORKFLOW_REF"] == REPO+"/.github/workflows/approval-smoke.yml@refs/heads/main")
+              need(config["EVENT"] == "issue_comment" and event["action"] == "created")
+              need(parse(config["ACTUAL_ACTOR"]) == actor == number(event["sender"]["id"]))
+              bot(event["sender"])
+              repo_check(event["repository"], rid)
+              issue = event["issue"]
+              n = number(issue["number"])
+              iid = issue_check(issue, actor, n)
+              row = event["comment"]
+              cid = number(row["id"])
+              body = comment_check(row, actor, n, cid)
+              need(body.startswith(MARK))
+              created = epoch(row["created_at"])
+              # Each new decision has its own clock, independent of the previous wait.
+              requested = parse(config["REQUESTED"]) if step else int(created)
+              deadline = requested + TTL
+              need(created <= requested <= time.time() < deadline)
+              need(0 <= created - epoch(issue["created_at"]) <= 600)
+              ids = json.loads(body[len(MARK):])["ids"]
+              need(type(ids) is list and body == ready(rid, actor, n, iid, ids, sha))
+              need(ids == sorted(ids) and max(ids) < cid)
+              main_tip(sha)
+              live = rest(ROOT)
+              repo_check(live, rid)
+              need(number(live["owner"]["id"]) == owner)
+              for name,eid in zip(NAMES,eids):
+                  policy(name,eid,owner)
+              decisions(run,owner,eids,step)
+              current = rest(f"{ISSUES}/{n}")
+              need(issue_check(current, actor, n) == iid and current["created_at"] == issue["created_at"])
+              # Exactly nine visible rows, below GitHub's default page size. Link is forbidden.
+              # A deleted comment cannot be reconstructed from the visible list.
+              need(number(current["comments"]) == 9)
+              rows = rest(f"{ISSUES}/{n}/comments")
+              need(type(rows) is list and len(rows) == 9)
+              previous = epoch(current["created_at"])
+              for piece, part, expected in zip(rows, ids + [cid], parts() + [body], strict=True):
+                  need(comment_check(piece, actor, n, part) == expected)
+                  timestamp = epoch(piece["created_at"])
+                  need(previous <= timestamp <= created)
+                  previous = timestamp
+              need(rows[-1]["created_at"] == row["created_at"])
+              main_tip(sha)
+              need(time.time() < deadline)
+              context = dict(repository=REPO,repository_id=rid,actor_id=actor,reviewer_id=owner,
+                             app_id=APP,expected_installation=INSTALLATION,
+                             issue=n,issue_id=iid,ready_id=cid,ready_sha256=digest(body.encode()),
+                             workflow_sha=sha,run_id=run,run_attempt=1,commit_environment=commit_id,
+                             push_environment=push_id,commit_policy=POLICIES[0],push_policy=POLICIES[1],
+                             payload_sha256=DIGEST,bytes=SIZE,BASE="1"*40,TREE="2"*40,TIP="3"*40,parent="1"*40)
+              binding = digest(canon(context).encode())
+              if step:
+                  need(config["PREVIOUS"] == binding)
+                  need(config["REQUEST_ID"] == request_id(binding,step-1,requested))
+              need(time.time() < deadline)
+              return context,binding,deadline
+
+
+
+          def request_id(binding, step, requested):
+              return digest(canon([binding, NAMES[step], requested]).encode())
+
+
+          def utc(t):
+              return datetime.fromtimestamp(t,timezone.utc).isoformat()
+
+
+          def receiver():
+              with open(os.environ["GITHUB_EVENT_PATH"],"rb") as f:
+                  raw = f.read(1048577)
+              need(len(raw) <= 1048576)
+              step = {"review":0,"commit_gate":1,"push_gate":2}[os.environ["GITHUB_JOB"]]
+              context,binding,deadline = verify(step,json.loads(raw),os.environ)
+              now = int(time.time())
+              need(now < deadline)
+              label = ("Review before APPROVAL_COMMIT","Review before APPROVAL_PUSH","Both approvals observed")[step]
+              report = dict(context,binding=binding)
+              if step:
+                  report.update(previous_request=os.environ["REQUEST_ID"],checked_at_utc=utc(now))
+              if step < 2:
+                  decision = request_id(binding,step,now)
+                  report.update(request=decision,requested_at_utc=utc(now),expires_at_utc=utc(now+TTL))
+              with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
+                  print("## "+label+"\n\nSynthetic only. No Git operation.\n",file=f)
+                  print("Fictional TIP \x60"+context["TIP"]+"\x60  \nParent \x60"+context["parent"]+"\x60\n",file=f)
+                  print("| Field | Value |\n|---|---|",file=f)
+                  for key,value in report.items():
+                      print(f"| {key} | \x60{value}\x60 |",file=f)
+              need(time.time() < deadline)
+              if step < 2:
+                  with open(os.environ["GITHUB_OUTPUT"],"a",encoding="ascii") as f:
+                      print("binding="+binding,"requested="+str(now),"request_id="+decision,sep="\n",file=f)
+
+
+          if __name__ == "__main__":
+              try:
+                  receiver()
+              except Exception:
+                  sys.exit("Smoke stopped. Check pin, actor, environment policy, API access, decisions and expiry.")
+
+  commit_gate:
+    name: 2 - Verify COMMIT and request synthetic PUSH
+    needs: review
+    if: >-
+      needs.review.result == 'success' && needs.review.outputs.request_id != '' &&
+      github.run_attempt == 1 && github.workflow_sha == vars.SMOKE_WORKFLOW_SHA
+    environment: APPROVAL_COMMIT
+    permissions:
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PREVIOUS: ${{ needs.review.outputs.binding }}
+      REQUESTED: ${{ needs.review.outputs.requested }}
+      REQUEST_ID: ${{ needs.review.outputs.request_id }}
+    outputs: *request
+    steps: *checks
+
+  push_gate:
+    name: 3 - Verify synthetic PUSH only
+    needs: [review, commit_gate]
+    if: >-
+      needs.review.result == 'success' && needs.commit_gate.result == 'success' &&
+      needs.commit_gate.outputs.request_id != '' &&
+      needs.review.outputs.binding == needs.commit_gate.outputs.binding &&
+      github.run_attempt == 1 && github.workflow_sha == vars.SMOKE_WORKFLOW_SHA
+    environment: APPROVAL_PUSH
+    permissions:
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PREVIOUS: ${{ needs.commit_gate.outputs.binding }}
+      REQUESTED: ${{ needs.commit_gate.outputs.requested }}
+      REQUEST_ID: ${{ needs.commit_gate.outputs.request_id }}
+    steps: *checks
+
+  verdict:
+    needs: [review, commit_gate, push_gate]
+    if: >-
+      always() &&
+      github.repository == 'RomanSachkovskiy/EatLand' &&
+      github.repository_id == '1496703605' &&
+      github.event.action == 'created' &&
+      !github.event.issue.pull_request &&
+      github.event.issue.user.id == 372924952 &&
+      github.event.comment.user.id == 372924952 &&
+      startsWith(github.event.comment.body, 'READY G03.2 ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require all three successful jobs for this bot request
+        env:
+          ACCEPTED: ${{ needs.review.result == 'success' && needs.commit_gate.result == 'success' && needs.push_gate.result == 'success' && github.run_attempt == 1 && github.workflow_sha == vars.SMOKE_WORKFLOW_SHA }}
+        run: test "$ACCEPTED" = true
