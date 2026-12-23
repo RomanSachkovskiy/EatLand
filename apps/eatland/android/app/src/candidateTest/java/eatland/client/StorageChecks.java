@@ -6,7 +6,7 @@ import android.database.Cursor;
 import android.os.Bundle;
 
 import net.zetetic.database.sqlcipher.SQLiteDatabase;
-import net.zetetic.database.sqlcipher.SQLiteException;
+import android.database.sqlite.SQLiteException;
 
 import java.io.File;
 import java.io.FileInputStream;

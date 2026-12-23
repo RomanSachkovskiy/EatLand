@@ -38,3 +38,4 @@ device install "$tests"
 device shell am instrument -w eatland.client.test/eatland.client.StorageChecks | tr -d '\r' | tee "$RUNNER_TEMP/storage-result"
 grep -Fx 'INSTRUMENTATION_RESULT: result=PASS' "$RUNNER_TEMP/storage-result"
 grep -Fx 'INSTRUMENTATION_CODE: -1' "$RUNNER_TEMP/storage-result"
+python3 scripts/ci/storage-ui.py
