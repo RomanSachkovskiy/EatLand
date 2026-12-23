@@ -1,0 +1,92 @@
+name: Android encrypted profile
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [verify, resolve]
+        default: verify
+        required: true
+permissions:
+  contents: read
+env:
+  EATLAND_GENERATE: 'true'
+  EATLAND_COMPRESS_JNI: 'true'
+  ORG_GRADLE_PROJECT_eatlandSqlCipherCandidate: 'true'
+  EATLAND_FLUTTER_ARCHIVE_SHA256: '2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce'
+  EATLAND_ANDROID_ARCHIVE_SHA256: |
+    37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e  platform-36_r02.zip
+    5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b  build-tools_r36_linux.zip
+    7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  commandlinetools-linux-13114758_latest.zip
+  EATLAND_REQUIRE_ANDROID_SHA256: 'true'
+
+jobs:
+  android:
+    if: github.repository == 'RomanSachkovskiy/EatLand' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify signed main and public inputs
+        env:
+          EATLAND_SIGNING_PUBKEY: ${{ vars.EATLAND_SIGNING_PUBKEY }}
+        run: |
+          python3 scripts/check_history.py --before 0000000000000000000000000000000000000000 --after "$GITHUB_SHA"
+          python3 scripts/check_public.py
+          python3 scripts/check_contract.py contracts/1.0.0
+      - run: scripts/ci/environment.sh
+      - run: |
+          scripts/ci/versions.sh
+          scripts/generate-sdks
+          cp scripts/locks/sdk-dart.pubspec.lock packages/sdk-dart/pubspec.lock
+          (cd packages/sdk-dart && dart pub get --enforce-lockfile && dart run build_runner build)
+          cd apps/eatland
+          flutter pub get --enforce-lockfile
+          flutter build apk --debug --config-only --no-pub
+      - name: Create an isolated Android debug signing key
+        run: |
+          key_dir="$(mktemp -d "$RUNNER_TEMP/eatland-debug-signing.XXXXXX")"
+          umask 077
+          "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$key_dir/debug.keystore" \
+            -storetype PKCS12 -storepass android -keypass android -alias androiddebugkey \
+            -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 30
+          printf 'EATLAND_DEBUG_KEYSTORE=%s/debug.keystore\n' "$key_dir" >> "$GITHUB_ENV"
+      - name: Resolve Android review inputs or build with strict verification
+        working-directory: apps/eatland/android
+        env:
+          MODE: ${{ inputs.mode }}
+          EATLAND_GRAPH_OUTPUT: ${{ runner.temp }}/storage-graph.json
+        run: |
+          flags=(--dependency-verification strict)
+          if [[ $MODE == resolve ]]; then
+            flags=(--write-locks --write-verification-metadata sha256)
+          fi
+          ./gradlew --no-daemon --max-workers=4 "${flags[@]}" \
+            -I "$GITHUB_WORKSPACE/scripts/ci/dependencies.init.gradle" \
+            -Ptarget-platform=android-arm,android-arm64,android-x64 -Ptarget=lib/main.dart \
+            :app:assembleDebug :app:assembleDebugAndroidTest eatlandResolvedDependencies
+      - name: Package dependency changes for review
+        if: inputs.mode == 'resolve'
+        run: |
+          mkdir "$RUNNER_TEMP/review"
+          git diff --binary -- apps/eatland/android/app/gradle.lockfile apps/eatland/android/gradle/verification-metadata.xml > "$RUNNER_TEMP/review/locks.patch"
+          cp "$RUNNER_TEMP/storage-graph.json" "$RUNNER_TEMP/review/"
+          cd "$RUNNER_TEMP/review"
+          printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > provenance
+          sha256sum locks.patch storage-graph.json provenance > SHA256SUMS
+      - if: inputs.mode == 'resolve'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: storage-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review
+          if-no-files-found: error
+          retention-days: 7
+      - name: Check SQLCipher and Keystore on API 36
+        if: inputs.mode == 'verify'
+        run: |
+          scripts/ci/android-runtime-tools.sh preflight
+          scripts/ci/android-runtime-tools.sh install
+          bash scripts/ci/storage-runtime.sh

@@ -31,6 +31,13 @@ public final class StorageChecks extends Instrumentation {
             finish(Activity.RESULT_OK, report);
         } catch (Exception | AssertionError | LinkageError failure) {
             report.putString("result", "FAIL");
+            report.putString("error", failure.getClass().getName());
+            for (StackTraceElement frame : failure.getStackTrace()) {
+                if (frame.getClassName().startsWith("eatland.client.")) {
+                    report.putString("location", frame.toString());
+                    if (!frame.getMethodName().equals("require")) break;
+                }
+            }
             finish(Activity.RESULT_CANCELED, report);
         }
     }
