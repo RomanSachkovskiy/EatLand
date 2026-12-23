@@ -41,17 +41,17 @@ flutter {
     source = "../.."
 }
 
-// Candidate only. Use with synthetic inputs on an isolated hosted runner.
+dependencies {
+    // SupportSQLiteDatabase is part of the driver API but published as a runtime dependency.
+    implementation("androidx.sqlite:sqlite:2.7.0")
+    implementation("net.zetetic:sqlcipher-android:4.22.0")
+}
+
 // The normal application cannot load an unverified database implementation.
 if (providers.gradleProperty("eatlandSqlCipherCandidate").orNull == "true") {
     android.sourceSets.getByName("debug").java.srcDir("src/candidate/java")
     android.sourceSets.getByName("androidTest").java.srcDir("src/candidateTest/java")
     android.defaultConfig.testInstrumentationRunner = "eatland.client.StorageChecks"
-    dependencies {
-        // SQLCipher exposes SupportSQLiteDatabase but declares SQLite at runtime.
-        add("implementation", "androidx.sqlite:sqlite:2.7.0")
-        add("implementation", "net.zetetic:sqlcipher-android:4.22.0")
-    }
 } else {
     android.sourceSets.getByName("debug").java.srcDir("src/disabled/java")
 }

@@ -1,10 +1,11 @@
 # Locked dependency licence inventory
 
-Reviewed for EatLand commit `1545b56e68c5b887f003140bdb19f5e3b815c76e`
-and tree `4c86a5faf6ff819b86f9d2153d2527ba933fbc1f` on 15 December 2026.
+Android storage graph reviewed against the signed [resolution run](https://github.com/RomanSachkovskiy/EatLand/actions/runs/51245191429).
+The SQLCipher Android 4.22.0 AAR SHA-256 is
+`a3e7a7b853436fb00114b27e3e61724b1fe8dc67a03cdc24f62047d235839615`.
 
-The locks yield 82 hosted Pub coordinates and 67 Maven coordinates, matching
-the strict OSV run's 149 resolved versions. The Gradle scope is
+The locks yield 82 hosted Pub coordinates and 70 Maven coordinates, for
+152 resolved versions. The Gradle scope is
 `debugRuntimeClasspath`, `debugCompileClasspath`, `runtimeClasspath`,
 `compileClasspath` and `testRuntimeClasspath`. The Pub scope includes the
 Flutter app and the Dart SDK build profile. Pub sources are versioned
@@ -104,9 +105,9 @@ payload at the [first-release gate](../THIRD_PARTY_NOTICES.md).
 | Pub | `webkit_inspection_protocol` | `1.2.1` | BSD-3-Clause | [Publisher](https://pub.dev/packages/webkit_inspection_protocol/versions/1.2.1/license) |
 | Pub | `yaml` | `3.1.4` | MIT | [Publisher](https://pub.dev/packages/yaml/versions/3.1.4/license) |
 | Maven | `androidx.activity:activity` | `1.8.1` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/activity/activity/1.8.1/activity-1.8.1.pom) |
-| Maven | `androidx.annotation:annotation` | `1.8.1` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/annotation/annotation/1.8.1/annotation-1.8.1.pom) |
+| Maven | `androidx.annotation:annotation` | `1.9.1` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/annotation/annotation/1.9.1/annotation-1.9.1.pom) |
 | Maven | `androidx.annotation:annotation-experimental` | `1.4.0` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.pom) |
-| Maven | `androidx.annotation:annotation-jvm` | `1.8.1` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.pom) |
+| Maven | `androidx.annotation:annotation-jvm` | `1.9.1` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.pom) |
 | Maven | `androidx.arch.core:core-common` | `2.2.0` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/arch/core/core-common/2.2.0/core-common-2.2.0.pom) |
 | Maven | `androidx.arch.core:core-runtime` | `2.2.0` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.pom) |
 | Maven | `androidx.collection:collection` | `1.1.0` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/collection/collection/1.1.0/collection-1.1.0.pom) |
@@ -131,6 +132,8 @@ payload at the [first-release gate](../THIRD_PARTY_NOTICES.md).
 | Maven | `androidx.profileinstaller:profileinstaller` | `1.3.1` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.pom) |
 | Maven | `androidx.savedstate:savedstate` | `1.2.1` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.pom) |
 | Maven | `androidx.startup:startup-runtime` | `1.1.1` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.pom) |
+| Maven | `androidx.sqlite:sqlite` | `2.7.0` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/sqlite/sqlite/2.7.0/sqlite-2.7.0.pom) |
+| Maven | `androidx.sqlite:sqlite-android` | `2.7.0` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/sqlite/sqlite-android/2.7.0/sqlite-android-2.7.0.pom) |
 | Maven | `androidx.tracing:tracing` | `1.2.0` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.2.0/tracing-1.2.0.pom) |
 | Maven | `androidx.versionedparcelable:versionedparcelable` | `1.1.1` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.pom) |
 | Maven | `androidx.viewpager:viewpager` | `1.0.0` | Apache-2.0 | [Publisher](https://dl.google.com/dl/android/maven2/androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.pom) |
@@ -151,6 +154,7 @@ payload at the [first-release gate](../THIRD_PARTY_NOTICES.md).
 | Maven | `io.flutter:flutter_embedding_debug` | `1.0.0-95122026668d749d712dbdb069255e7385e5029f` | BSD-3-Clause and embedded third party notices | [Publisher](https://github.com/flutter/flutter/blob/3.50.3/engine/src/flutter/LICENSE) |
 | Maven | `io.flutter:x86_64_debug` | `1.0.0-95122026668d749d712dbdb069255e7385e5029f` | BSD-3-Clause and embedded third party notices | [Publisher](https://github.com/flutter/flutter/blob/3.50.3/engine/src/flutter/LICENSE) |
 | Maven | `junit:junit` | `4.13.2` | EPL-1.0 | [Publisher](https://repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.pom) |
+| Maven | `net.zetetic:sqlcipher-android` | `4.22.0` | BSD-3-Clause | [Publisher](https://github.com/sqlcipher/sqlcipher-android/blob/v4.22.0/LICENSE) |
 | Maven | `org.hamcrest:hamcrest-core` | `1.3` | BSD-3-Clause | [Publisher](https://repo.maven.apache.org/maven2/org/hamcrest/hamcrest-parent/1.3/hamcrest-parent-1.3.pom) |
 | Maven | `org.jetbrains:annotations` | `13.0` | Apache-2.0 | [Publisher](https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.pom) |
 | Maven | `org.jetbrains:annotations` | `23.0.0` | Apache-2.0 | [Publisher](https://repo.maven.apache.org/maven2/org/jetbrains/annotations/23.0.0/annotations-23.0.0.pom) |

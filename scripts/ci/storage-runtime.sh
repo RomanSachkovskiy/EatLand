@@ -11,6 +11,8 @@ apk=apps/eatland/build/app/outputs/apk/debug/app-debug.apk
 tests=apps/eatland/build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 test -s "$apk" && test -s "$tests"
 sha256sum "$apk" "$tests"
+python3 scripts/ci/products.py apk "$apk" --require-compressed
+test "$(stat -c %s "$apk")" -le 90000000
 for abi in arm64-v8a armeabi-v7a x86_64; do
   unzip -p "$apk" "lib/$abi/libsqlcipher.so" > "$ANDROID_AVD_HOME/$abi.so"
   LC_ALL=C readelf -lW "$ANDROID_AVD_HOME/$abi.so" | awk '/^  LOAD / {print; n++; if ($NF !~ /^0x([48]000|[1-9a-f][0-9a-f]{4,})$/) exit 1} END {if (!n) exit 1}'

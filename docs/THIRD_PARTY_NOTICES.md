@@ -4,12 +4,15 @@ The project's source licence awaits the owner's choice. Existing third-party
 licences apply to their own components.
 
 The [versioned inventory](third-party/DEPENDENCIES.md) identifies the
-publisher's licence for the 149 Pub and Maven versions in the reviewed
+publisher's licence for the 152 Pub and Maven versions in the reviewed
 client, SDK and test dependency set. The hosted Pub licence pages and Maven
 POMs were reviewed, including inherited Maven licence metadata. Flutter SDK
 libraries such as `flutter`, `flutter_test` and `flutter_localizations` use the
 [Flutter SDK licence](https://github.com/flutter/flutter/blob/3.50.3/LICENSE).
 The reviewed engine includes [its own licence and third-party notices](https://github.com/flutter/flutter/blob/3.50.3/engine/src/flutter/LICENSE).
+
+The Android APK includes [SQLCipher Android, SQLCipher and LibTomCrypt notices](../apps/eatland/android/app/src/main/assets/licenses/sqlcipher.txt).
+AndroidX SQLite is distributed under Apache-2.0.
 
 ## Files distributed in this repository
 
