@@ -161,7 +161,7 @@ exit "$code"
 class AndroidUiTests(unittest.TestCase):
     def test_requires_both_visible_app_labels(self):
         title = '<node package="eatland.client" bounds="[0,0][9,9]" text="EatLand"/>'
-        unavailable = '<node package="eatland.client" bounds="[1,1][9,9]" content-desc="Backend unavailable"/>'
+        unavailable = '<node package="eatland.client" bounds="[1,1][9,9]" content-desc="Сервер недоступен"/>'
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "hierarchy.xml"
             for fragment, status in (

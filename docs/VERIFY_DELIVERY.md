@@ -154,7 +154,7 @@ Use `aapt2 dump badging FILE.apk` to confirm `eatland.client`,
 app-scoped receiver permission. Then run `adb -s SERIAL install FILE.apk`.
 Launch with
 `adb -s SERIAL shell am start -W -n eatland.client/.MainActivity`.
-Verify the running PID, visible `EatLand` and `Backend unavailable` in the
+Verify the running PID, visible `EatLand` and `Сервер недоступен` in the
 UI hierarchy, unchanged PID and no app crash or ANR for at least 15 seconds.
 Shut down the disposable emulator. Record the SHA, TREE, run, attempt, ZIP
 hashes, APK hash, CPU ABI and results. Hosted evidence still supplies the

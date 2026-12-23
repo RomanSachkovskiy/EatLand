@@ -1,5 +1,10 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
+import 'offline/channel.dart';
+import 'offline/home.dart';
+import 'offline/repository.dart';
 import 'public_api.dart';
 
 const _apiOrigin = String.fromEnvironment('EATLAND_API_ORIGIN');
@@ -12,7 +17,17 @@ class SyntheticBackend implements BackendProbe {
 }
 
 void main() {
-  runApp(EatLandApp(backend: PublicApiProbe(publicOrigin(_apiOrigin))));
+  final backend = PublicApiProbe(publicOrigin(_apiOrigin));
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    runApp(
+      OfflineApp(
+        repository: LocalRepository(AndroidDatabase()),
+        backend: backend,
+      ),
+    );
+  } else {
+    runApp(EatLandApp(backend: backend));
+  }
 }
 
 class EatLandApp extends StatelessWidget {

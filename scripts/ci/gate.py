@@ -76,7 +76,7 @@ def runtime_evidence(folder, current, sent, android_receipt):
         "logcat-summary.txt": "".join(f"{key}: 0 matching lines\n" for key in
                                        ("am_crash", "am_anr", "crash_buffer")),
         "install.txt": "install_exit=0\nSuccess\n",
-        "ui.txt": "EatLand\nBackend unavailable\n",
+        "ui.txt": "EatLand\nСервер недоступен\n",
     }
     for name, value in texts.items():
         if (folder / name).read_text() != value:

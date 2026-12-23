@@ -141,7 +141,7 @@ while (( SECONDS < deadline )); do
       outcome=hierarchy-read-failed
     fi
     if [[ $outcome == pass ]]; then
-      printf 'EatLand\nBackend unavailable\n' > "$evidence/ui.txt"
+      printf 'EatLand\nСервер недоступен\n' > "$evidence/ui.txt"
       break
     fi
   fi

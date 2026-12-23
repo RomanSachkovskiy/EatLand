@@ -40,3 +40,18 @@ android {
 flutter {
     source = "../.."
 }
+
+// Candidate only. Use with synthetic inputs on an isolated hosted runner.
+// The normal application cannot load an unverified database implementation.
+if (providers.gradleProperty("eatlandSqlCipherCandidate").orNull == "true") {
+    android.sourceSets.getByName("debug").java.srcDir("src/candidate/java")
+    android.sourceSets.getByName("androidTest").java.srcDir("src/candidateTest/java")
+    android.defaultConfig.testInstrumentationRunner = "eatland.client.StorageChecks"
+    dependencies {
+        add("debugImplementation", "net.zetetic:sqlcipher-android:4.22.0")
+    }
+} else {
+    android.sourceSets.getByName("debug").java.srcDir("src/disabled/java")
+}
+android.sourceSets.getByName("release").java.srcDir("src/disabled/java")
+android.sourceSets.maybeCreate("profile").java.srcDir("src/disabled/java")

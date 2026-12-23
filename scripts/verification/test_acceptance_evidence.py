@@ -63,7 +63,7 @@ class EvidenceTests(unittest.TestCase):
                               "observation_seconds=15\nobserved_nanoseconds=15000000001\n"),
             "result.txt": "PASS\n", "install.txt": "install_exit=0\nSuccess\n",
             "launch.txt": "launch_exit=0\nStatus: ok\nActivity: eatland.client/.MainActivity\n",
-            "ui.txt": "EatLand\nBackend unavailable\n",
+            "ui.txt": "EatLand\nСервер недоступен\n",
             "apk-identity.txt": "eatland.client\neatland.client.MainActivity\nandroid.permission.INTERNET\n",
             "logcat-summary.txt": "am_crash: 0 matching lines\nam_anr: 0 matching lines\ncrash_buffer: 0 matching lines\n",
             "apk.sha256": f"{'c'*64}  /tmp/{name}\n",

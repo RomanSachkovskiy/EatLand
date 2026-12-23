@@ -2,8 +2,9 @@
 
 EatLand contains the public client infrastructure for Flutter Android and Web
 and a separate Telegram JVM process. The server owns the catalogue, planning,
-authorization and entitlements. This repository provides client scaffolding for
-the infrastructure milestone.
+authorization and entitlements. Android also supports an offline guest shell.
+Local profile persistence is a gated Android candidate. See the
+[offline core handoff](docs/HANDOFF.md) before testing it.
 
 ## Status
 

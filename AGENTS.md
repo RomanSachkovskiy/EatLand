@@ -3,7 +3,10 @@
 This public repository owns the Android and Web Flutter shell, Telegram JVM
 process, approved public API projection and client SDKs. The server owns
 authorization, entitlements, catalogue, planning, optimization and persistence.
-Clients use the public API and have no direct database access.
+Clients use the public API and have no direct access to server databases.
+The approved B+ Android exception permits private on-device guest state and
+local profile preferences. Server authority and the public contract stay unchanged.
+Use synthetic inputs only until the encrypted Android adapter passes review.
 
 ## Context and checks
 

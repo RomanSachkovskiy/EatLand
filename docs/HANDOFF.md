@@ -17,8 +17,37 @@
   Android optimization starts or at first release, whichever is earlier.
   The 70,000,000-byte and 90-second targets move to the separate INFRA-01.3
   milestone. Independent Android ZIP and CanvasKit verification remains open.
-- [Android Offline First](ANDROID_OFFLINE_FIRST_PLAN.md) is a proposal
-  awaiting architecture approval. Product implementation and P08 have not started.
+- [Android Offline First B+](ANDROID_OFFLINE_FIRST_PLAN.md) is approved.
+  O1.1 adds an Android guest shell and a local profile candidate. P08 is separate.
+
+## Android offline core
+
+The default Android build offers read-only guest navigation. It cannot save a
+profile until the encrypted adapter is verified. Web keeps its initial provider
+probe. Android probes only on request, and an empty origin displays the
+unavailable state locally. Flutter tests inject synthetic repositories.
+
+On an isolated hosted runner without signing bindings, set
+`ORG_GRADLE_PROJECT_eatlandSqlCipherCandidate=true` for the debug candidate.
+Follow [dependency bootstrap](DEVELOPMENT.md) with the flag set for resolution
+and build. Review the debug and instrumentation graphs, locks, verification
+metadata, licenses and OSV before accepting a new graph. The existing lock and
+verification files cover the default build only. Do not relax strict mode.
+
+With reviewed inputs, run Dart formatting, analysis, Flutter tests and the
+normal checks. Build the candidate and its debug Android test APK. Install both
+on a disposable emulator and run
+`adb shell am instrument -w eatland.client.test/eatland.client.StorageChecks`.
+Require result PASS and final code -1. Test clean offline launch, synthetic
+profile creation, force-stop, reopening, editing, confirmed reset and a fresh
+guest. Verify process network traffic, merged backup rules, device transfer,
+temporary files, three ABIs, 16 KiB compatibility and universal APK bytes
+separately. Host SQL tests cover schema semantics only.
+
+Before enabling real inputs, verify the driver and move the reviewed adapter
+to the production source set. Keep the guest repository boundary for O1.2.
+Future features must receive the guest scope and cannot write across guests.
+No sync, catalogue, export or online account linking is enabled.
 - Use current remote refs and index state at session start.
 - New candidates need local checks and a fresh CI result after publication.
 

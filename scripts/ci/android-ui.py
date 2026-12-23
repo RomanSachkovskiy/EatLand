@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 
 
 PACKAGE = "eatland.client"
-EXPECTED = ("EatLand", "Backend unavailable")
+EXPECTED = ("EatLand", "Сервер недоступен")
 MAX_XML = 1_048_576
 
 
