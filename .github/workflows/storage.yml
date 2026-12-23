@@ -12,7 +12,6 @@ permissions:
 env:
   EATLAND_GENERATE: 'true'
   EATLAND_COMPRESS_JNI: 'true'
-  ORG_GRADLE_PROJECT_eatlandSqlCipherCandidate: 'true'
   EATLAND_FLUTTER_ARCHIVE_SHA256: '2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce'
   EATLAND_ANDROID_ARCHIVE_SHA256: |
     37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e  platform-36_r02.zip
@@ -37,7 +36,14 @@ jobs:
           python3 scripts/check_history.py --before 0000000000000000000000000000000000000000 --after "$GITHUB_SHA"
           python3 scripts/check_public.py
           python3 scripts/check_contract.py contracts/1.0.0
-      - run: scripts/ci/environment.sh
+      - id: generator
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/archives/5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00
+          key: generator-5790e99b92fb0d3c423aebe524222fbb7b835e7088bafcc4f241f93f73845b00
+      - run: |
+          mkdir -p "$RUNNER_TEMP/archives"
+          scripts/ci/environment.sh
       - run: |
           scripts/ci/versions.sh
           scripts/generate-sdks

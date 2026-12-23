@@ -18,36 +18,31 @@
   The 70,000,000-byte and 90-second targets move to the separate INFRA-01.3
   milestone. Independent Android ZIP and CanvasKit verification remains open.
 - [Android Offline First B+](ANDROID_OFFLINE_FIRST_PLAN.md) is approved.
-  O1.1 adds an Android guest shell and a local profile candidate. P08 is separate.
+  O1.1 adds an Android guest shell and encrypted local profiles. P08 is separate.
 
 ## Android offline core
 
-The default Android build offers read-only guest navigation. It cannot save a
-profile until the encrypted adapter is verified. Web keeps its initial provider
-probe. Android probes only on request, and an empty origin displays the
-unavailable state locally. Flutter tests inject synthetic repositories.
-
-On an isolated hosted runner without signing bindings, set
-`ORG_GRADLE_PROJECT_eatlandSqlCipherCandidate=true` for the debug candidate.
-Follow [dependency bootstrap](DEVELOPMENT.md) with the flag set for resolution
-and build. Review the debug and instrumentation graphs, locks, verification
-metadata, licenses and OSV before accepting a new graph. The existing lock and
-verification files cover the default build only. Do not relax strict mode.
-
-With reviewed inputs, run Dart formatting, analysis, Flutter tests and the
-normal checks. Build the candidate and its debug Android test APK. Install both
-on a disposable emulator and run
-`adb shell am instrument -w eatland.client.test/eatland.client.StorageChecks`.
-Require result PASS and final code -1. Test clean offline launch, synthetic
-profile creation, force-stop, reopening, editing, confirmed reset and a fresh
-guest. Verify process network traffic, merged backup rules, device transfer,
-temporary files, three ABIs, 16 KiB compatibility and universal APK bytes
-separately. Host SQL tests cover schema semantics only.
-
-Before enabling real inputs, verify the driver and move the reviewed adapter
-to the production source set. Keep the guest repository boundary for O1.2.
-Future features must receive the guest scope and cannot write across guests.
+Android creates the guest on request and reopens its SQLCipher database on
+subsequent launches. The random database secret is wrapped by Android Keystore.
+The Android adapter is in the main source set. Web keeps its initial provider
+probe. Android probes only on request. Do not copy the guest database between
+installations. Loss of the device key requires the user to confirm a reset.
 No sync, catalogue, export or online account linking is enabled.
+
+Use the **Android encrypted profile** workflow on signed main. The default
+`verify` mode builds with strict locks, runs native instrumentation on a clean
+API 36 x86_64 emulator offline, and exercises the Flutter profile through two
+force-stops, cancelled deletion, confirmed reset and guest rotation. It checks
+SQLCipher ELF alignment for all three ABIs. The separate `resolve` mode produces
+review inputs only. Review checksums, graph and licences before adopting changes.
+[First device verification](https://github.com/RomanSachkovskiy/EatLand/actions/runs/51245984199/attempts/2).
+
+The regular push checks open a guest on the exact distributed universal debug
+APK. The owner-approved size ceiling for this SQLCipher build is 90,000,000
+bytes with all three ABIs. Keep the 70,000,000-byte target. Real-device backup
+and transfer behaviour and a 16 KiB runtime still require separate testing.
+Continue O1.2 through the existing guest-scoped repository.
+
 - Use current remote refs and index state at session start.
 - New candidates need local checks and a fresh CI result after publication.
 

@@ -6,7 +6,7 @@ authorization, entitlements, catalogue, planning, optimization and persistence.
 Clients use the public API and have no direct access to server databases.
 The approved B+ Android exception permits private on-device guest state and
 local profile preferences. Server authority and the public contract stay unchanged.
-Use synthetic inputs only until the encrypted Android adapter passes review.
+Use only synthetic profiles in automated checks and on disposable emulators.
 
 ## Context and checks
 

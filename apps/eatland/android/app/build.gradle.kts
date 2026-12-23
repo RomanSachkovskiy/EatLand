@@ -12,6 +12,7 @@ android {
         applicationId = "eatland.client"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
+        testInstrumentationRunner = "eatland.client.StorageChecks"
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
@@ -46,14 +47,3 @@ dependencies {
     implementation("androidx.sqlite:sqlite:2.7.0")
     implementation("net.zetetic:sqlcipher-android:4.22.0")
 }
-
-// The normal application cannot load an unverified database implementation.
-if (providers.gradleProperty("eatlandSqlCipherCandidate").orNull == "true") {
-    android.sourceSets.getByName("debug").java.srcDir("src/candidate/java")
-    android.sourceSets.getByName("androidTest").java.srcDir("src/candidateTest/java")
-    android.defaultConfig.testInstrumentationRunner = "eatland.client.StorageChecks"
-} else {
-    android.sourceSets.getByName("debug").java.srcDir("src/disabled/java")
-}
-android.sourceSets.getByName("release").java.srcDir("src/disabled/java")
-android.sourceSets.maybeCreate("profile").java.srcDir("src/disabled/java")

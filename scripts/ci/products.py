@@ -263,8 +263,15 @@ if __name__ == "__main__":
         expected = set(abi) - {"--require-compressed"}
         sdk = Path(os.environ["ANDROID_HOME"])
         gradle_home = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle"))
-        inspect_apk(Path(folder), expected or ABIS, sdk, debug_keystore(),
-                    compressed, android_reference(gradle_home, sdk))
+        size = inspect_apk(Path(folder), expected or ABIS, sdk, debug_keystore(),
+                           compressed, android_reference(gradle_home, sdk))
+        if not expected:
+            with zipfile.ZipFile(folder) as apk:
+                for abi in ABIS:
+                    if f"lib/{abi}/libsqlcipher.so" not in apk.namelist():
+                        raise ValueError(f"Missing SQLCipher for {abi}")
+            if size > 90_000_000:
+                raise ValueError("Universal debug APK exceeds approved SQLCipher limit")
     else:
         engine = None
         if kind == "web" and os.environ.get("GITHUB_JOB") == "web":

@@ -2,7 +2,7 @@ import 'repository.dart';
 
 String storageMessage(StorageFailure error) => switch (error) {
   StorageFailure.unavailable =>
-    'В этой сборке защищённое хранилище недоступно. Ввод данных отключён.',
+    'Защищённое хранилище недоступно. Ввод данных отключён.',
   StorageFailure.key =>
     'Ключ недоступен. Проверьте разблокировку устройства и повторите попытку.',
   StorageFailure.schema =>

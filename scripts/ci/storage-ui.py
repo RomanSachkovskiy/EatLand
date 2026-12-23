@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 from xml.etree import ElementTree
 
@@ -82,6 +83,12 @@ def scope():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--guest-only"]:
+        tap("Продолжить как гость")
+        bounds("Создать профиль")
+        scope()
+        print("Encrypted guest opened on the distributed APK")
+        sys.exit(0)
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
     shell("wm", "size", "1080x1920")

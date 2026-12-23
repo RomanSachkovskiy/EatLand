@@ -12,7 +12,7 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 class OfflineSchemaTests(unittest.TestCase):
     def setUp(self):
-        source = (SRC / "candidate/java/eatland/client/CipherStore.java").read_text()
+        source = (SRC / "main/java/eatland/client/CipherStore.java").read_text()
         self.sql = re.findall(r'db\.execSQL\("([^"]+)"', source)
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)

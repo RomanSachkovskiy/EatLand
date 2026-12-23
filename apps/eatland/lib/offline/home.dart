@@ -203,7 +203,7 @@ class _ShellState extends State<_Shell> {
             child: const Text('Продолжить как гость'),
           )
         else ...[
-          const Text('Тестовая сборка. Используйте только вымышленные данные.'),
+          const Text('Данные профиля зашифрованы на этом устройстве.'),
           const SizedBox(height: 12),
           if (profile == null)
             const Text('Настройте профиль для своей семьи.')

@@ -3,7 +3,7 @@
 EatLand contains the public client infrastructure for Flutter Android and Web
 and a separate Telegram JVM process. The server owns the catalogue, planning,
 authorization and entitlements. Android also supports an offline guest shell.
-Local profile persistence is a gated Android candidate. See the
+Android saves guest profiles with SQLCipher and Android Keystore. See the
 [offline core handoff](docs/HANDOFF.md) before testing it.
 
 ## Status

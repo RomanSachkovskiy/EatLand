@@ -113,6 +113,7 @@ mark apk-installed-with-expected-package
 stage=launch
 device shell input keyevent KEYCODE_WAKEUP
 device shell input keyevent 82
+device shell wm dismiss-keyguard
 device logcat -c
 launch_code=0
 device shell am start -W -n "$package/.MainActivity" > "$temporary/launch.txt" || launch_code=$?
@@ -158,6 +159,8 @@ if [[ ! -s "$evidence/ui.txt" ]]; then
   exit 124
 fi
 mark visible-shell-and-unavailable-backend
+stage=encrypted-guest
+python3 scripts/ci/storage-ui.py --guest-only
 stage=observation
 observation_start=$(python3 -c 'import time; print(time.monotonic_ns())')
 sleep 15
