@@ -7,7 +7,11 @@ import 'profile.dart';
 import 'repository.dart';
 
 class OfflineApp extends StatelessWidget {
-  const OfflineApp({super.key, required this.repository, required this.backend});
+  const OfflineApp({
+    super.key,
+    required this.repository,
+    required this.backend,
+  });
 
   final LocalRepository repository;
   final BackendProbe backend;
@@ -154,13 +158,17 @@ class _ShellState extends State<_Shell> {
 
   Widget _body() {
     if (busy) {
-      return const Center(child: CircularProgressIndicator(semanticsLabel: 'Открываем данные'));
+      return const Center(
+        child: CircularProgressIndicator(semanticsLabel: 'Открываем данные'),
+      );
     }
     if (page != 0 && page != 5) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
-          child: Text('Этот раздел пока недоступен. Он появится в следующих версиях.'),
+          child: Text(
+            'Этот раздел пока недоступен. Он появится в следующих версиях.',
+          ),
         ),
       );
     }
@@ -208,7 +216,9 @@ class _ShellState extends State<_Shell> {
           ],
           FilledButton(
             onPressed: _edit,
-            child: Text(profile == null ? 'Создать профиль' : 'Изменить профиль'),
+            child: Text(
+              profile == null ? 'Создать профиль' : 'Изменить профиль',
+            ),
           ),
         ],
         if (page == 0) ...[
@@ -228,8 +238,13 @@ class _ShellState extends State<_Shell> {
         ],
         if (guest != null || (failure != null && page == 5)) ...[
           if (failure != StorageFailure.unavailable)
-            const Text('При удалении приложения или потере устройства данные будут утрачены.'),
-          TextButton(onPressed: _reset, child: const Text('Удалить локальные данные')),
+            const Text(
+              'Удаление приложения или потеря устройства приведёт к потере данных.',
+            ),
+          TextButton(
+            onPressed: _reset,
+            child: const Text('Удалить локальные данные'),
+          ),
         ],
       ],
     );
@@ -254,7 +269,10 @@ class _ShellState extends State<_Shell> {
             for (final (index, item) in destinations.indexed)
               ListTile(
                 selected: page == index,
-                leading: Icon(item.$2, color: Theme.of(context).colorScheme.secondary),
+                leading: Icon(
+                  item.$2,
+                  color: Theme.of(context).colorScheme.secondary,
+                ),
                 title: Text(item.$1),
                 onTap: () {
                   Navigator.pop(context);

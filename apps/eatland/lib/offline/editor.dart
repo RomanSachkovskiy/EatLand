@@ -37,7 +37,8 @@ class _ProfileEditorState extends State<ProfileEditor> {
   late final names = [...?initial.members];
   late int memberCount = names.length;
   late final preferences = {
-    for (final p in Preference.values) p: initial.preferences[p]?.join(', ') ?? '',
+    for (final p in Preference.values)
+      p: initial.preferences[p]?.join(', ') ?? '',
   };
   late final none = {
     for (final p in Preference.values)
@@ -107,7 +108,12 @@ class _ProfileEditorState extends State<ProfileEditor> {
     }
   }
 
-  Widget choice<T>(String label, T? value, Map<T, String> items, ValueChanged<T?> update) {
+  Widget choice<T>(
+    String label,
+    T? value,
+    Map<T, String> items,
+    ValueChanged<T?> update,
+  ) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
@@ -130,16 +136,26 @@ class _ProfileEditorState extends State<ProfileEditor> {
     );
   }
 
-  Widget number(String label, String value, int maximum, ValueChanged<String> change) {
+  Widget number(
+    String label,
+    String value,
+    int maximum,
+    ValueChanged<String> change,
+  ) {
     return TextFormField(
       initialValue: value,
       keyboardType: TextInputType.number,
-      decoration: InputDecoration(labelText: label, helperText: 'От 1 до $maximum'),
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: 'От 1 до $maximum',
+      ),
       onChanged: change,
       validator: (input) {
         if (input == null || input.isEmpty) return null;
         final n = int.tryParse(input, radix: 10);
-        return n == null || n < 1 || n > maximum ? 'Введите число от 1 до $maximum' : null;
+        return n == null || n < 1 || n > maximum
+            ? 'Введите число от 1 до $maximum'
+            : null;
       },
     );
   }
@@ -159,7 +175,9 @@ class _ProfileEditorState extends State<ProfileEditor> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('Пустое поле означает «Не указано». Имена необязательны.'),
+                  const Text(
+                    'Пустое поле означает «Не указано». Имена необязательны.',
+                  ),
                   number(
                     'Количество участников',
                     initial.members?.length.toString() ?? '',
@@ -171,14 +189,21 @@ class _ProfileEditorState extends State<ProfileEditor> {
                       key: ValueKey(member.id),
                       initialValue: member.name,
                       maxLength: 120,
-                      decoration: InputDecoration(labelText: 'Участник ${index + 1}'),
+                      decoration: InputDecoration(
+                        labelText: 'Участник ${index + 1}',
+                      ),
                       onChanged: (input) {
                         final name = input.trim();
-                        names[index] = Member(member.id, name.isEmpty ? null : name);
+                        names[index] = Member(
+                          member.id,
+                          name.isEmpty ? null : name,
+                        );
                       },
                     ),
                   const SizedBox(height: 20),
-                  const Text('Перечислите значения через запятую. До 100 пунктов по 120 символов.'),
+                  const Text(
+                    'До 100 пунктов через запятую, по 120 символов каждый.',
+                  ),
                   for (final p in Preference.values) ...[
                     TextFormField(
                       key: ValueKey(p),
@@ -187,9 +212,16 @@ class _ProfileEditorState extends State<ProfileEditor> {
                       decoration: InputDecoration(labelText: labels[p]),
                       onChanged: (input) => preferences[p] = input,
                       validator: (input) {
-                        if (none.contains(p) || input == null || input.trim().isEmpty) return null;
+                        if (none.contains(p) ||
+                            input == null ||
+                            input.trim().isEmpty) {
+                          return null;
+                        }
                         final list = split(input);
-                        return list.length > 100 || list.any((s) => s.isEmpty || s.length > 120)
+                        final invalid = list.any(
+                          (s) => s.isEmpty || s.length > 120,
+                        );
+                        return list.length > 100 || invalid
                             ? 'Проверьте список и длину пунктов'
                             : null;
                       },
@@ -208,8 +240,12 @@ class _ProfileEditorState extends State<ProfileEditor> {
                   ],
                   TextFormField(
                     initialValue: amount,
-                    decoration: const InputDecoration(labelText: 'Бюджет на неделю'),
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Бюджет на неделю',
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     onChanged: (input) => amount = input,
                     validator: (input) {
                       if (input == null || input.trim().isEmpty) return null;
@@ -233,7 +269,12 @@ class _ProfileEditorState extends State<ProfileEditor> {
                     ],
                   ),
                   for (final l in Limit.values)
-                    number(timeLabels[l]!, limits[l]!, Profile.maximum(l), (v) => limits[l] = v),
+                    number(
+                      timeLabels[l]!,
+                      limits[l]!,
+                      Profile.maximum(l),
+                      (v) => limits[l] = v,
+                    ),
                   choice('Разнообразие', variety, const {
                     Variety.familiar: 'Привычное',
                     Variety.balanced: 'Умеренное',
@@ -247,7 +288,8 @@ class _ProfileEditorState extends State<ProfileEditor> {
                     Units.metric: 'Метрические',
                     Units.imperial: 'Имперские',
                   }, (v) => units = v),
-                  if (error != null) Semantics(liveRegion: true, child: Text(error!)),
+                  if (error != null)
+                    Semantics(liveRegion: true, child: Text(error!)),
                   FilledButton(
                     onPressed: saving ? null : save,
                     child: Text(saving ? 'Сохранение…' : 'Сохранить'),

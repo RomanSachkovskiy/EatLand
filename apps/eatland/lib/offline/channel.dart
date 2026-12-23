@@ -30,7 +30,11 @@ final class AndroidDatabase implements LocalDatabase {
   }
 
   @override
-  Future<int> transaction(String guest, int expectedRevision, String payload) async {
+  Future<int> transaction(
+    String guest,
+    int expectedRevision,
+    String payload,
+  ) async {
     final revision = await _call<int>('save', {
       'guest': guest,
       'revision': expectedRevision,

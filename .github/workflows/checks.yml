@@ -243,9 +243,20 @@ jobs:
       - name: Format, analyze and test Flutter
         working-directory: apps/eatland
         run: |
-          time dart format --output=none --set-exit-if-changed lib test
-          time flutter analyze --no-pub
-          time flutter test --no-pub
+          # Check the submitted sources even when formatting fails.
+          formatting=0
+          analysis=0
+          tests=0
+          time dart format --output=none --set-exit-if-changed lib test || formatting=$?
+          time flutter analyze --no-pub || analysis=$?
+          time flutter test --no-pub || tests=$?
+          if (( formatting != 0 )); then
+            # Emit the pinned formatter's patch only on a failing job.
+            dart format lib test
+            git diff --no-color --relative -- lib test
+            exit "$formatting"
+          fi
+          (( analysis == 0 && tests == 0 ))
       - name: Build Flutter Web
         working-directory: apps/eatland
         run: flutter build web --no-pub --no-web-resources-cdn

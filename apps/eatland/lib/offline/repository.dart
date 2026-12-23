@@ -44,7 +44,9 @@ final class LocalRepository implements GuestRepository, ProfileRepository {
         revision: row.revision,
         profile: row.payload == null
             ? null
-            : Profile.fromJson(jsonDecode(row.payload!) as Map<String, dynamic>),
+            : Profile.fromJson(
+                jsonDecode(row.payload!) as Map<String, dynamic>,
+              ),
       );
     } catch (_) {
       throw StorageFailure.damaged;
@@ -89,9 +91,13 @@ abstract interface class GuestReader<T> {
 }
 
 abstract interface class Fridge<T> implements GuestReader<T> {}
+
 abstract interface class RecipeCatalog<T> implements GuestReader<T> {}
+
 abstract interface class PersonalRecipes<T> implements GuestReader<T> {}
+
 abstract interface class MealPlans<T> implements GuestReader<T> {}
+
 abstract interface class ShoppingLists<T> implements GuestReader<T> {}
 
 abstract interface class Planner<Input, Draft> {

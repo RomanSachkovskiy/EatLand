@@ -39,11 +39,13 @@ final class Budget {
         !currencies.contains(currency)) {
       throw const FormatException();
     }
-    final cents = parts.length == 1 ? 0 : int.parse(parts.last.padRight(2, '0'));
+    final cents =
+        parts.length == 1 ? 0 : int.parse(parts.last.padRight(2, '0'));
     return Budget(int.parse(parts.first) * 100 + cents, currency);
   }
 
-  String get amount => '${minor ~/ 100},${(minor % 100).toString().padLeft(2, '0')}';
+  String get amount =>
+      '${minor ~/ 100},${(minor % 100).toString().padLeft(2, '0')}';
 }
 
 final class Profile {
@@ -66,7 +68,9 @@ final class Profile {
         (members.isEmpty ||
             members.length > 100 ||
             members.map((m) => m.id).toSet().length != members.length ||
-            members.any((m) => invalid(m.id) || (m.name != null && invalid(m.name!))))) {
+            members.any(
+              (m) => invalid(m.id) || (m.name != null && invalid(m.name!)),
+            ))) {
       throw const FormatException('members');
     }
     for (final list in preferences.values) {
@@ -123,7 +127,9 @@ final class Profile {
       }).toList(),
       preferences: {
         for (final p in preferences.keys)
-          Preference.values.byName(p): List<String>.from(preferences[p] as List),
+          Preference.values.byName(p): List<String>.from(
+            preferences[p] as List,
+          ),
       },
       limits: {
         for (final l in limits.keys) Limit.values.byName(l): limits[l] as int,

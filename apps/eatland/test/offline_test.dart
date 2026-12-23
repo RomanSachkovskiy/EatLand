@@ -19,11 +19,19 @@ class MemoryDatabase implements LocalDatabase {
   }
 
   @override
-  Future<int> transaction(String guest, int expectedRevision, String payload) async {
+  Future<int> transaction(
+    String guest,
+    int expectedRevision,
+    String payload,
+  ) async {
     if (row?.guest != guest || row?.revision != expectedRevision) {
       throw StorageFailure.conflict;
     }
-    final next = (guest: guest, revision: expectedRevision + 1, payload: payload);
+    final next = (
+      guest: guest,
+      revision: expectedRevision + 1,
+      payload: payload,
+    );
     if (failure case final problem?) throw problem;
     row = next;
     return next.revision;
@@ -90,7 +98,10 @@ void main() {
     }
     for (final l in Limit.values) {
       expect(() => Profile(limits: {l: 0}), throwsFormatException);
-      expect(() => Profile(limits: {l: Profile.maximum(l) + 1}), throwsFormatException);
+      expect(
+        () => Profile(limits: {l: Profile.maximum(l) + 1}),
+        throwsFormatException,
+      );
     }
     expect(() => Profile(members: []), throwsFormatException);
     expect(
@@ -99,7 +110,7 @@ void main() {
     );
   });
 
-  test('stale, interrupted and foreign saves preserve committed data', () async {
+  test('stale, failed and foreign writes preserve data', () async {
     final db = MemoryDatabase();
     final repo = LocalRepository(db);
     final guest = await repo.enter();
@@ -107,9 +118,16 @@ void main() {
     final prior = db.row;
     final other = await LocalRepository(MemoryDatabase()).enter();
     for (final rejected in [guest, other]) {
-      await expectLater(repo.save(rejected, Profile()), throwsA(StorageFailure.conflict));
+      await expectLater(
+        repo.save(rejected, Profile()),
+        throwsA(StorageFailure.conflict),
+      );
     }
-    for (final error in [StorageFailure.io, StorageFailure.key, StorageFailure.schema]) {
+    for (final error in [
+      StorageFailure.io,
+      StorageFailure.key,
+      StorageFailure.schema,
+    ]) {
       db.failure = error;
       await expectLater(repo.save(saved, Profile()), throwsA(error));
       await expectLater(repo.enter(), throwsA(error));
@@ -121,24 +139,32 @@ void main() {
     await repo.reset(guest.guest, confirmed: true);
     expect(await repo.restore(), isNull);
     expect((await repo.enter()).guest, isNot(guest.guest));
-    await expectLater(repo.reset(guest.guest, confirmed: true), throwsA(StorageFailure.conflict));
+    await expectLater(
+      repo.reset(guest.guest, confirmed: true),
+      throwsA(StorageFailure.conflict),
+    );
   });
 
-  testWidgets('native failure codes are sanitized without fallback', (tester) async {
+  testWidgets('sanitize native failures without fallback', (tester) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     for (final error in StorageFailure.values) {
       messenger.setMockMethodCallHandler(AndroidDatabase.channel, (call) async {
         throw PlatformException(code: error.name, message: 'synthetic secret');
       });
-      await expectLater(LocalRepository(AndroidDatabase()).enter(), throwsA(error));
+      await expectLater(
+        LocalRepository(AndroidDatabase()).enter(),
+        throwsA(error),
+      );
     }
     messenger.setMockMethodCallHandler(AndroidDatabase.channel, null);
   });
 
-  testWidgets('offline guest, profile, explicit network check and deletion', (tester) async {
+  testWidgets('guest profile, network opt-in and reset', (tester) async {
     final db = MemoryDatabase();
     final backend = CountingBackend();
-    await tester.pumpWidget(OfflineApp(repository: LocalRepository(db), backend: backend));
+    await tester.pumpWidget(
+      OfflineApp(repository: LocalRepository(db), backend: backend),
+    );
     await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       final target = find.text(label);
@@ -171,7 +197,12 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final db = MemoryDatabase()..failure = StorageFailure.unavailable;
-    await tester.pumpWidget(OfflineApp(repository: LocalRepository(db), backend: PublicApiProbe(null)));
+    await tester.pumpWidget(
+      OfflineApp(
+        repository: LocalRepository(db),
+        backend: PublicApiProbe(null),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.textContaining('Ввод данных отключён'), findsOneWidget);
     expect(find.text('Создать профиль'), findsNothing);
