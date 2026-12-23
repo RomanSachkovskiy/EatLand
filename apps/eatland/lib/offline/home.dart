@@ -20,9 +20,8 @@ class OfflineApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'EatLand',
     theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xff26734f),
-      ).copyWith(secondary: const Color(0xff007870)),
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff26734f))
+          .copyWith(secondary: const Color(0xff007870)),
       scaffoldBackgroundColor: const Color(0xfffffaef),
     ),
     home: _Shell(repository, backend),

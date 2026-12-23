@@ -39,8 +39,9 @@ final class Budget {
         !currencies.contains(currency)) {
       throw const FormatException();
     }
-    final cents =
-        parts.length == 1 ? 0 : int.parse(parts.last.padRight(2, '0'));
+    final cents = parts.length == 1
+        ? 0
+        : int.parse(parts.last.padRight(2, '0'));
     return Budget(int.parse(parts.first) * 100 + cents, currency);
   }
 
