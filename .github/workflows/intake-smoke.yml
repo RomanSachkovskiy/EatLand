@@ -19,8 +19,181 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - &guard
-        id: policy
+      - id: policy
+        name: Require pinned owner dispatch and protected main
+        shell: /usr/bin/python3 -IBS {0}
+        run: |
+          import http.client
+          import json
+          import os
+          import re
+          import sys
+          import time
+
+          OWNER = "RomanSachkovskiy"
+          UID = 84938597
+          REPO = OWNER + "/EatLand"
+          RID = 1496703605
+          ROOT = "/repos/" + REPO
+          ENV = ROOT + "/environments/INTAKE_SMOKE"
+          POLICY = ENV + "/deployment-branch-policies"
+          BRANCH = ROOT + "/branches/main"
+          REF = ROOT + "/git/ref/heads/main"
+          APP = 6369477
+          INSTALL = 196731301
+          INS = "/app/installations/" + str(INSTALL)
+          MINT = INS + "/access_tokens"
+          REVOKE = "/installation/token"
+          PERMS = {"issues":"write", "metadata":"read"}
+          PUBLIC = {ROOT, ENV, POLICY, BRANCH, REF, "/users/" + OWNER}
+
+
+          def require(ok):
+              if not ok:
+                  raise ValueError("intake stopped")
+
+
+          def exact(value, pin):
+              require(type(value) is type(pin) and value == pin)
+
+
+          def context(e):
+              global phase, reason
+              phase, reason = "CTX", "DEBUG"
+              require(sys.gettrace() is None and sys.getprofile() is None)
+              for k in ("RUNNER_DEBUG", "ACTIONS_STEP_DEBUG", "ACTIONS_RUNNER_DEBUG",
+                        "BASH_XTRACEFD", "PS4", "PYTHONINSPECT", "PYTHONVERBOSE"):
+                  require(not e.get(k))
+              reason = "PIN"
+              sha = e["PIN"]
+              require(re.fullmatch("[a-f0-9]{40}", sha) and sha != "0"*40)
+              expected = dict(GITHUB_REPOSITORY=REPO, GITHUB_REPOSITORY_ID=str(RID),
+                              GITHUB_REPOSITORY_OWNER=OWNER, OWNER_ID=str(UID),
+                              GITHUB_ACTOR=OWNER, GITHUB_ACTOR_ID=str(UID), TRIGGER=OWNER,
+                              GITHUB_TRIGGERING_ACTOR=OWNER, GITHUB_EVENT_NAME="workflow_dispatch",
+                              GITHUB_RUN_ATTEMPT="1", GITHUB_REF="refs/heads/main",
+                              GITHUB_REF_TYPE="branch", BOT_PIN="372924952",
+                              GITHUB_SHA=sha, WORKFLOW_SHA=sha,
+                              WORKFLOW_REF=REPO+"/.github/workflows/intake-smoke.yml@refs/heads/main")
+              labels = ("REPO", "RID", "OWNER", "OID", "ACTOR", "AID", "TRIGGER",
+                        "TRIGGER_ENV", "EVENT", "ATTEMPT", "REF", "REF_TYPE",
+                        "BOT", "SHA", "WORKFLOW_SHA", "WORKFLOW_REF")
+              for (k, v), label in zip(expected.items(), labels, strict=True):
+                  reason = label + ("_MISSING" if k not in e else "_MISMATCH")
+                  require(e[k] == v)
+              return sha
+
+
+          def user(row):
+              exact(row["id"], UID)
+              require(row["login"] == OWNER and row["type"] == "User")
+
+
+          def api(path, auth=None):
+              global phase, reason
+              phase = {"/users/"+OWNER:"USER", ROOT:"REPO", ENV:"ENV", POLICY:"POLICY",
+                       BRANCH:"MAIN", REF:"REF"}[path]
+              reason = "TRANSPORT"
+              if path in PUBLIC:
+                  require(auth is None)
+              else:
+                  require(path in {"/app", INS, ROOT+"/installation", MINT, REVOKE})
+                  require(auth and re.fullmatch(r"[a-zA-Z0-9._-]{1,8192}", auth))
+              headers = {"Accept":"application/vnd.github+json", "User-Agent":"EatLand-public-intake",
+                         "X-GitHub-Api-Version":"2022-11-28"}
+              if auth:
+                  headers["Authorization"] = "Bearer " + auth
+              method, status, body = "GET", 200, None
+              if path == MINT:
+                  method, status = "POST", 201
+                  headers["Content-Type"] = "application/json"
+                  body = json.dumps(dict(repository_ids=[RID], permissions=PERMS)).encode()
+              elif path == REVOKE:
+                  method, status = "DELETE", 204
+              conn = http.client.HTTPSConnection("api.github.com", timeout=10)
+              try:
+                  conn.request(method, path, body, headers)
+                  res = conn.getresponse()
+                  reason = {401:"AUTH", 403:"DENIED", 404:"NOT_FOUND", 429:"RATE"}.get(
+                      res.status, "REDIRECT" if 300 <= res.status < 400 else "HTTP")
+                  require(res.status == status)
+                  for field, reason in (("Location","LOCATION"), ("Link","LINK"),
+                                        ("Content-Range","RANGE"), ("Retry-After","RETRY")):
+                      require(field not in res.headers)
+                  if status == 204:
+                      return
+                  reason = "MEDIA"
+                  require(res.headers.get_content_type() == "application/json")
+                  reason = "READ"
+                  raw = res.read(1048577)
+                  reason = "SIZE"
+                  require(len(raw) <= 1048576)
+                  reason = "JSON"
+                  obj = json.loads(raw)
+                  require(type(obj) is dict)
+                  reason = "FIELDS"
+                  return obj
+              finally:
+                  conn.close()
+
+
+          def protection(e, sha):
+              global reason
+              user(api("/users/" + OWNER))
+              repo = api(ROOT)
+              exact(repo["id"], RID)
+              user(repo["owner"])
+              require(repo["full_name"] == REPO and repo["default_branch"] == "main")
+              require(repo["private"] is False and repo["archived"] is False and repo["has_issues"] is True)
+              env = api(ENV)
+              exact(env["id"], 31945907241)
+              reason = "BYPASS_OR_NAME"
+              require(env["name"] == "INTAKE_SMOKE" and env["can_admins_bypass"] is False)
+              reason = "REVIEW"
+              protections = env["protection_rules"]
+              require(type(protections) is list)
+              review, = [r for r in protections if r["type"] == "required_reviewers"]
+              require(review["prevent_self_review"] is False)
+              require(type(review["reviewers"]) is list)
+              reviewer, = review["reviewers"]
+              require(reviewer["type"] == "User")
+              user(reviewer["reviewer"])
+              reason = "BRANCH_RULE"
+              rules = env["deployment_branch_policy"]
+              require(rules["custom_branch_policies"] is True and rules["protected_branches"] is False)
+              listing = api(POLICY)
+              exact(listing["total_count"], 1)
+              branch, = listing["branch_policies"]
+              reason = "POLICY_ID"
+              exact(branch["id"], 72374326)
+              reason = "BRANCH_TYPE_OR_NAME"
+              require(branch["type"] == "branch" and branch["name"] == "main")
+              main = api(BRANCH)
+              require(main["protected"] is True and main["name"] == "main" and main["commit"]["sha"] == sha)
+              ref = api(REF)
+              require(ref["ref"] == "refs/heads/main" and ref["object"]["type"] == "commit")
+              require(ref["object"]["sha"] == sha)
+
+          phase, reason = "CTX", "START"
+          try:
+              protection(os.environ, context(os.environ))
+          except BaseException:
+              sys.exit("PF_" + phase + "_" + reason)
+  send:
+    needs: preflight
+    if: >-
+      needs.preflight.result == 'success' && github.event_name == 'workflow_dispatch' &&
+      github.repository == 'RomanSachkovskiy/EatLand' && github.repository_id == '1496703605' &&
+      github.repository_owner == 'RomanSachkovskiy' && github.repository_owner_id == '84938597' &&
+      github.actor == 'RomanSachkovskiy' && github.triggering_actor == 'RomanSachkovskiy' &&
+      github.actor_id == '84938597' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/main' && github.sha == github.workflow_sha &&
+      github.sha == vars.SMOKE_WORKFLOW_SHA && vars.SMOKE_ACTOR_ID == '372924952'
+    environment: INTAKE_SMOKE
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - id: policy
         name: Require pinned owner dispatch and protected main
         shell: /usr/bin/python3 -IBS {0}
         run: |
@@ -152,21 +325,6 @@ jobs:
               protection(os.environ, context(os.environ))
           except BaseException:
               sys.exit("Dispatch, pins or public protection checks failed.")
-  send:
-    needs: preflight
-    if: >-
-      needs.preflight.result == 'success' && github.event_name == 'workflow_dispatch' &&
-      github.repository == 'RomanSachkovskiy/EatLand' && github.repository_id == '1496703605' &&
-      github.repository_owner == 'RomanSachkovskiy' && github.repository_owner_id == '84938597' &&
-      github.actor == 'RomanSachkovskiy' && github.triggering_actor == 'RomanSachkovskiy' &&
-      github.actor_id == '84938597' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/main' && github.sha == github.workflow_sha &&
-      github.sha == vars.SMOKE_WORKFLOW_SHA && vars.SMOKE_ACTOR_ID == '372924952'
-    environment: INTAKE_SMOKE
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    steps:
-      - *guard
       - name: Issue, deliver fixed public fixture and revoke
         id: deliver
         if: success() && steps.policy.outcome == 'success' && runner.debug != '1'
