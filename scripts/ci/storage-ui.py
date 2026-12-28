@@ -38,6 +38,11 @@ def bounds(label, *, scroll=False, field=False):
             if field:
                 if node.get("class") != "android.widget.EditText":
                     continue
+                # Some API levels omit the hint. The synthetic flow fills the
+                # first still-empty field in visual order on each form.
+                description = (labels + node.get("hint", "")).strip()
+                if label != "Количество участников" and description and label not in description:
+                    continue
             elif label not in labels.splitlines():
                 continue
             x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
@@ -82,6 +87,49 @@ def scope():
     return value
 
 
+def enter(label, text):
+    tap(label, field=True, scroll=True)
+    shell("input", "text", text)
+    if "mInputShown=true" in shell("dumpsys", "input_method"):
+        shell("input", "keyevent", "KEYCODE_BACK")
+
+
+def kitchen():
+    tap("Разделы")
+    tap("Рецепты")
+    tap("Создать рецепт")
+    enter("Название *", "Oats")
+    tap("Добавить ингредиент")
+    tap("Выбрать продукт *")
+    tap("Создать продукт")
+    enter("Название *", "Grain")
+    tap("Сохранить")
+    enter("Количество *", "20")
+    tap("Сохранить")
+    enter("Шаг 1", "Mix")
+    tap("Сохранить")
+    tap("В избранное")
+    bounds("Из избранного")
+    launch()
+    tap("Разделы")
+    tap("Холодильник")
+    tap("Добавить партию")
+    tap("Выбрать продукт *")
+    tap("Grain")
+    enter("Количество *", "30")
+    enter("Годен до", "2099-12-31")
+    tap("Сохранить")
+    bounds("30 г")
+    launch()
+    tap("Разделы")
+    tap("Рецепты")
+    tap("Избранное")
+    tap("Oats", scroll=True)
+    bounds("Всё есть")
+    launch()
+    bounds("Участники: 3")
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--guest-only"]:
         tap("Продолжить как гость")
@@ -94,11 +142,13 @@ if __name__ == "__main__":
     shell("wm", "size", "1080x1920")
     shell("svc", "power", "stayon", "true")
     launch()
-    tap("Продолжить как гость")
+    if sys.argv[1:] != ["--existing"]:
+        tap("Продолжить как гость")
     bounds("Создать профиль")
     original = scope()
     edit(2)
     edit(3, replace=True)
+    kitchen()
     if scope() != original:
         raise RuntimeError("Guest changed on reopen")
     tap("Удалить локальные данные", scroll=True)

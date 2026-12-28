@@ -1,3 +1,6 @@
+import 'catalog.dart';
+import 'kitchen.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../public_api.dart';
@@ -46,9 +49,11 @@ class _ShellState extends State<_Shell> {
     ('Холодильник', Icons.kitchen_outlined),
     ('Покупки', Icons.shopping_cart_outlined),
     ('Профиль', Icons.person_outline),
+    ('Продукты', Icons.eco_outlined),
   ];
 
   Snapshot? guest;
+  KitchenRepository? kitchen;
   StorageFailure? failure;
   bool busy = true;
   int page = 0;
@@ -71,6 +76,7 @@ class _ShellState extends State<_Shell> {
       if (mounted) {
         setState(() {
           guest = result;
+          kitchen = result == null ? null : KitchenRepository(result.guest);
           failure = null;
           limitedGuest = false;
         });
@@ -103,7 +109,7 @@ class _ShellState extends State<_Shell> {
       builder: (context) => AlertDialog(
         title: const Text('Удалить все локальные данные?'),
         content: const Text(
-          'Профиль, настройки и ключи будут удалены с этого устройства. '
+          'Профиль, рецепты, продукты, остатки, настройки и ключи будут удалены с этого устройства. '
           'Отменить действие нельзя.',
         ),
         actions: [
@@ -125,6 +131,7 @@ class _ShellState extends State<_Shell> {
       if (!mounted) return;
       setState(() {
         guest = null;
+        kitchen = null;
         failure = null;
         limitedGuest = false;
         page = 0;
@@ -159,6 +166,29 @@ class _ShellState extends State<_Shell> {
     if (busy) {
       return const Center(
         child: CircularProgressIndicator(semanticsLabel: 'Открываем данные'),
+      );
+    }
+    if (guest != null && failure == null && [2, 3, 6].contains(page)) {
+      return Catalog(
+        kitchen!,
+        guest!.profile,
+        const {2: "recipe", 3: "lot", 6: "product"}[page]!,
+        key: ValueKey(page),
+      );
+    }
+    if ([2, 3, 6].contains(page)) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: failure == null
+              ? FilledButton(
+                  onPressed: () => _load(true),
+                  child: const Text('Продолжить как гость'),
+                )
+              : const Text(
+                  'Раздел пока недоступен. Проверьте защищённое хранилище на главной.',
+                ),
+        ),
       );
     }
     if (page != 0 && page != 5) {

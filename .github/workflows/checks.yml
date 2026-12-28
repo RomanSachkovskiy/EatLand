@@ -58,7 +58,7 @@ jobs:
           test -z "${EATLAND_SIGNING_BUNDLE_V1+x}${MOON_SIGNING_BUNDLE_V1+x}"
           if [[ $EVENT == workflow_dispatch ]]; then test "$GITHUB_REF" = refs/heads/main; fi
       - run: python3 scripts/check_public.py
-      - name: Run 18 infrastructure tests with synthetic signing keys
+      - name: Run infrastructure and schema tests with synthetic signing keys
         run: env -u EATLAND_SIGNING_BUNDLE_V1 -u MOON_SIGNING_BUNDLE_V1 python3 -m unittest discover -s scripts/tests -v
       - run: python3 scripts/verification/retention_scenarios.py
       - name: Verify the owner history
@@ -157,6 +157,17 @@ jobs:
           cp apps/eatland/build/app/outputs/flutter-apk/app-debug.apk "$apk"
           python3 scripts/ci/products.py apk "$apk" --require-compressed
           python3 scripts/ci/transfer.py seal apk "$RUNNER_TEMP/apk"
+      - name: Compile storage instrumentation with the same debug key
+        working-directory: apps/eatland/android
+        env:
+          EATLAND_COMPRESS_JNI: 'true'
+        run: ./gradlew --dependency-verification strict :app:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: storage-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/eatland/build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 1
       - name: Upload current debug APK
         id: product
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -178,6 +189,27 @@ jobs:
         run: |
           python3 scripts/ci/transfer.py seal android "$RUNNER_TEMP/android"
           python3 scripts/ci/wire.py pack "$RUNNER_TEMP/android"
+      - name: Build and verify all O1.2 ABIs
+        working-directory: apps/eatland
+        env:
+          EATLAND_COMPRESS_JNI: 'true'
+          PROBE: 'false'
+        run: |
+          python3 ../../scripts/dev/native.py "$RUNNER_TEMP"/apk/*.apk
+          bash ../../scripts/ci/build-android.sh --split-per-abi
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            file="build/app/outputs/flutter-apk/app-$abi-debug.apk"
+            python3 ../../scripts/ci/products.py apk "$file" "$abi" --require-compressed
+            python3 ../../scripts/dev/native.py "$file" "$abi"
+          done
+      - run: python3 scripts/ci/o12-products.py android
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: EatLand-O1.2-android-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/o12
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - name: Compare stock universal and split debug APKs after sealing the primary
         if: inputs.probe == true
         working-directory: apps/eatland
@@ -266,6 +298,14 @@ jobs:
           EATLAND_CHROMIUM: google-chrome
         run: node scripts/web-smoke.mjs
       - run: python3 scripts/ci/products.py web apps/eatland/build/web --verify
+      - run: python3 scripts/ci/o12-products.py web apps/eatland/build/web
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: EatLand-O1.2-web-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/o12
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - id: product
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -324,6 +364,14 @@ jobs:
       - run: python3 scripts/ci/products.py telegram apps/telegram/build/install/eatland-telegram
       - run: apps/telegram/build/install/eatland-telegram/bin/eatland-telegram --check
       - run: python3 scripts/ci/products.py telegram apps/telegram/build/install/eatland-telegram --verify
+      - run: python3 scripts/ci/o12-products.py telegram apps/telegram/build/install/eatland-telegram
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: EatLand-O1.2-telegram-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/o12
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - id: product
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -507,4 +555,5 @@ jobs:
           jq -e 'length == 6 and all(. == "success")' <<< "$RESULTS"
           test -s "$RUNNER_TEMP/proof/audit/osv.json"
           grep -Fx PASS "$RUNNER_TEMP/proof/runtime/result.txt"
+          grep -Fx PASS "$RUNNER_TEMP/proof/runtime/o12.txt"
           python3 scripts/ci/gate.py

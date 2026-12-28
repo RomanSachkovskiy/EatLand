@@ -24,7 +24,7 @@ public final class CipherStore implements MainActivity.Store {
         boolean open = call.method.equals("open");
         boolean create = scopes.length == 0;
         String expected = call.argument("guest");
-        if (!open && !call.method.equals("save")) throw new Failure("unavailable");
+        if (!open && !call.method.equals("save") && !call.method.equals("kitchen")) throw new Failure("unavailable");
         if (create && !open) throw new Failure("conflict");
         if (create && !Boolean.TRUE.equals(call.argument("create"))) return null;
         if (scopes.length > 1) throw new Failure("damaged");
@@ -43,6 +43,7 @@ public final class CipherStore implements MainActivity.Store {
         }
         try (SQLiteDatabase db = connect(file, secret, create)) {
             db.execSQL("PRAGMA temp_store=MEMORY");
+            db.execSQL("PRAGMA foreign_keys=ON");
             try (Cursor version = db.rawQuery("PRAGMA cipher_version", (String[]) null)) {
                 if (!version.moveToFirst() || version.getString(0).isEmpty()) {
                     throw new Failure("unavailable");
@@ -52,7 +53,8 @@ public final class CipherStore implements MainActivity.Store {
             try {
                 migrate(db, id, create);
                 Map<String, Object> row = read(db, id);
-                Object result = open ? row : save(db, call, row, id);
+                Object result = open ? row : call.method.equals("kitchen")
+                        ? Kitchen.execute(db, id, call.argument("request"), 10) : save(db, call, row, id);
                 db.setTransactionSuccessful();
                 return result;
             } finally {
@@ -80,7 +82,12 @@ public final class CipherStore implements MainActivity.Store {
         if (version == 1) {
             db.execSQL("ALTER TABLE guest ADD COLUMN revision INTEGER NOT NULL DEFAULT 0");
             db.setVersion(2);
-        } else if (version != 2) {
+            version = 2;
+        }
+        if (version == 2) {
+            Kitchen.migrate(db);
+            db.setVersion(3);
+        } else if (version != 3) {
             throw new Failure("schema");
         }
     }

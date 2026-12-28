@@ -58,6 +58,7 @@ device shell svc power stayon true
 stage=transfer
 mkdir "$temporary/input"
 GH_TOKEN="$api_token" python3 scripts/ci/receive_apk.py "$temporary/input"
+GH_TOKEN="$api_token" python3 scripts/ci/test-apk.py "$temporary"
 unset api_token
 cp "$temporary/input/manifest.json" "$evidence/apk-manifest.json"
 cp "$temporary/input/apk-transport.json" "$evidence/"
@@ -87,6 +88,10 @@ printf 'install_exit=%s\n' "$install_code" > "$evidence/install.txt"
 grep -Fx Success "$temporary/install.txt" >> "$evidence/install.txt"
 device shell pm path "$package" | grep '^package:' >/dev/null
 mark apk-installed-with-expected-package
+device shell cmd connectivity airplane-mode enable
+device shell svc wifi disable
+device shell svc data disable
+device shell settings get global airplane_mode_on | tr -d '\r' | grep -Fx 1
 stage=launch
 device shell input keyevent KEYCODE_WAKEUP
 device shell input keyevent 82
@@ -161,4 +166,12 @@ for tag, contents in (("am_crash", events), ("am_anr", events), ("crash_buffer",
 sys.exit(bool(unexpected))
 PY
 mark process-stable-no-crash-or-anr
+stage=storage
+device install "$temporary/test.apk" | grep -Fx Success
+timeout 180 "$adb" -s "$serial" shell am instrument -w eatland.client.test/eatland.client.StorageChecks |
+  tr -d '\r' > "$temporary/storage"
+grep -Fx 'INSTRUMENTATION_RESULT: result=PASS' "$temporary/storage"
+grep -Fx 'INSTRUMENTATION_CODE: -1' "$temporary/storage"
+python3 scripts/ci/storage-ui.py --existing
+printf 'PASS\n' > "$evidence/o12.txt"
 stage=complete

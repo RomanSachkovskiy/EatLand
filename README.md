@@ -6,6 +6,20 @@ authorization and entitlements. Android also supports an offline guest shell.
 Android saves guest profiles with SQLCipher and Android Keystore. See the
 [offline core handoff](docs/HANDOFF.md) before testing it.
 
+## Android O1.2 · 0.1.2+2
+
+Open the guest profile without a server. From the drawer, open Продукты,
+Рецепты or Холодильник. Create a product in the ingredient selector, add
+steps and lots, then filter recipes by availability. A recipe preview never
+consumes inventory. The local catalogue starts empty. An unknown expiry
+does not qualify for strict matching.
+
+See the [local schema and arithmetic](docs/O12.md) and
+[offline roadmap](docs/ANDROID_OFFLINE_FIRST_PLAN.md).
+Only the Android guest scope has these features. Web, Telegram and the
+public API remain independent. Debug builds from different attempts can
+have different signing certificates. Use a disposable device for tests.
+
 ## Status
 
 The approved OpenAPI 1.0.0 transfer is imported. Flutter uses the generated

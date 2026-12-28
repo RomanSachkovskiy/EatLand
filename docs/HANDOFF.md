@@ -1,5 +1,15 @@
 # EatLand handoff
 
+## Android O1.2 candidate
+
+O1.2 adds personal recipes and lot inventory under the existing guest.
+Check the [schema and reproduction notes](O12.md). The previous verified
+runs below are historical evidence only. A new push must pass all seven
+jobs including the storage instrumentation and offline UI round trip.
+Inspect the runtime o12.txt receipt and the per-component build.json and
+SHA256SUMS. A successful host build cannot establish device encryption,
+migration, process death or reset behavior.
+
 ## Current stage
 
 - Public repository is `RomanSachkovskiy/EatLand`.
@@ -41,7 +51,7 @@ The regular push checks open a guest on the exact distributed universal debug
 APK. The owner-approved size ceiling for this SQLCipher build is 90,000,000
 bytes with all three ABIs. Keep the 70,000,000-byte target. Real-device backup
 and transfer behaviour and a 16 KiB runtime still require separate testing.
-Continue O1.2 through the existing guest-scoped repository.
+The guest repository remains the owner of the selected scope.
 
 - Use current remote refs and index state at session start.
 - New candidates need local checks and a fresh CI result after publication.
