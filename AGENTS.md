@@ -36,9 +36,10 @@ Use only synthetic profiles in automated checks and on disposable emulators.
 - Push only the approved TIP to EatLand main after verifying remote BASE again.
   Commit and push are explicit actions. Force push, automatic publication,
   destructive resets and unauthorized history operations are forbidden.
-- Normal trusted commands run with `env -u EATLAND_SIGNING_BUNDLE_V1`. Tool
-  installation, SDK generation, builds, dependency audits and untrusted PR
-  checks run on GitHub-hosted runners without signing bindings.
+- Normal trusted commands run with `env -u EATLAND_SIGNING_BUNDLE_V1`. Trusted local
+  builds, SDK setup and audits use [developer preflight](docs/DEV_ENVIRONMENT.md)
+  only on machines provisioned without signing bindings. Keep untrusted PRs
+  and independent final checks on unsigned GitHub-hosted runners.
   The bundle remains accessible to processes with access to the original
   environment or memory. Keep it out of arguments, logs, artifacts and CI.
 

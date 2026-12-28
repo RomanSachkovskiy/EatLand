@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+if [[ $PWD == /workspace/* ]]; then
+  : "${EATLAND_CACHE:=/workspace/scratch/eatland/linux-x86_64}"
+fi
+cache=${EATLAND_CACHE:-$HOME/.cache/eatland/linux-x86_64}
+[[ $cache = /* && $(uname -sm) == 'Linux x86_64' ]] || exit 2
+bound=no
+if [[ -n ${EATLAND_SIGNING_BUNDLE_V1+x}${MOON_SIGNING_BUNDLE_V1+x} ]]; then
+  bound=yes
+fi
+exec env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+  EATLAND_BOUND="$bound" EATLAND_CACHE="$cache" \
+  EATLAND_CHROMIUM="${EATLAND_CHROMIUM:-chromium}" \
+  HTTPS_PROXY="${HTTPS_PROXY:-}" HTTP_PROXY="${HTTP_PROXY:-}" NO_PROXY="localhost,127.0.0.1" \
+  python3 scripts/dev/main.py "$@"

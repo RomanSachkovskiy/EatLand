@@ -1,7 +1,8 @@
 # Development
 
-All tool installation, SDK generation, heavy tests, builds and dependency audits
-run on standard GitHub-hosted Ubuntu 24.04 runners. The signing task runs
+Use [developer preflight](DEV_ENVIRONMENT.md) for trusted Linux development
+without signing bindings. GitHub-hosted Ubuntu 24.04 runners independently
+repeat the required checks. The signing task runs
 trusted local checks and the independently reviewed signing helper.
 
 | Tool | Pin |

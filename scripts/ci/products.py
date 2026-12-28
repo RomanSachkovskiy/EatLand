@@ -226,7 +226,7 @@ def product_manifest(provenance, check, files):
     return dict(provenance, check=check, files=files, bytes=sum(item["bytes"] for item in files.values()))
 
 
-def package(kind, root, engine=None):
+def package(kind, root, engine=None, *, provenance=None):
     files = inventory(root, engine)
     if {"EatLand.txt", "EatLand.json"} & files.keys():
         raise ValueError("Existing product metadata")
@@ -235,7 +235,7 @@ def package(kind, root, engine=None):
     with guide_file.open("x", encoding="utf-8") as out:
         out.write(guide)
     files["EatLand.txt"] = dict(bytes=guide_file.stat().st_size, sha256=digest(guide_file))
-    record = product_manifest(context(kind), check, files)
+    record = product_manifest(context(kind) if provenance is None else provenance, check, files)
     print(kind, "payload bytes", record["bytes"])
     with (root / "EatLand.json").open("x", encoding="utf-8") as out:
         json.dump(record, out, sort_keys=True, indent=2)

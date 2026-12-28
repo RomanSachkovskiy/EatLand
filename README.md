@@ -20,6 +20,11 @@ procedure](docs/CI_PERFORMANCE.md) and
 
 ## Checks and builds
 
+For trusted development without signing credentials see the
+[setup and preflight guide](docs/DEV_ENVIRONMENT.md). Run
+`./scripts/dev/preflight.sh quick` while editing and
+`./scripts/dev/preflight.sh full` before proposing a tree.
+
 Run the public-tree and contract checks in the trusted signing workspace:
 
 ```sh

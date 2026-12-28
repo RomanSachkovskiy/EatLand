@@ -18,3 +18,4 @@ packages/sdk-kotlin/
 packages/.generated.*/
 contracts/.contract-*/
 .toolchains/
+/artifacts/preflight/

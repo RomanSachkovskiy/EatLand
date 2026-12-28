@@ -81,10 +81,13 @@ try {
     }, { once: true });
   });
 
+  let errors = 0;
   const pending = new Map();
   let nextId = 0;
   socket.addEventListener('message', ({ data }) => {
     const message = JSON.parse(data);
+    if (message.method === 'Runtime.exceptionThrown' ||
+        (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error')) errors++;
     const waiter = pending.get(message.id);
     if (!waiter) return;
     clearTimeout(waiter.timer);
@@ -118,6 +121,7 @@ try {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   const command = (method, params) => send(method, params, sessionId);
+  await command('Runtime.enable');
   await command('Accessibility.enable');
 
   const url = `http://${loopback}:${server.address().port}/`;
@@ -149,6 +153,7 @@ try {
     assert.ok(text.includes('Backend unavailable'), `Missing unavailable state at ${width}px`);
     assert.ok(text.some((name) => typeof name === 'string' && name.startsWith('About')),
       `Missing navigation at ${width}px`);
+    assert.equal(errors, 0, 'Uncaught exception or browser console error');
     console.log(`Web smoke passed at ${width}px`);
   }
 } finally {
