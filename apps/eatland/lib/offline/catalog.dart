@@ -1,3 +1,5 @@
+import 'schedule.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -506,6 +508,18 @@ class _DetailsState extends State<Details> {
     );
     final factor = Q(row['portions'], count);
     return [
+      if (row['archived'] != true)
+        action('Добавить в план', () async {
+          final clock = await db.clock();
+          if (!mounted) return;
+          final plan = await draft(context, day, recipe: row, count: count);
+          if (plan == null) return;
+          await db.save('meal', plan, epoch: clock['epoch'], today: day);
+          if (mounted)
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Блюдо добавлено в план')),
+            );
+        }),
       Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [

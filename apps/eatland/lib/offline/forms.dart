@@ -23,7 +23,9 @@ Future<bool> confirm(BuildContext context, String title, String action) async =>
             child: const Text('Отмена'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(c, true),
+            onPressed: () {
+              if (ModalRoute.of(c)?.isCurrent == true) Navigator.pop(c, true);
+            },
             child: Text(action),
           ),
         ],
@@ -506,7 +508,10 @@ class _RecordFormState extends State<RecordForm> {
                   child: const Text('Выбрать существующий'),
                 ),
                 FilledButton(
-                  onPressed: () => Navigator.pop(c, true),
+                  onPressed: () {
+                    if (ModalRoute.of(c)?.isCurrent == true)
+                      Navigator.pop(c, true);
+                  },
                   child: const Text('Сохранить отдельно'),
                 ),
               ],

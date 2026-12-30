@@ -1,3 +1,4 @@
+import 'schedule.dart';
 import 'catalog.dart';
 import 'kitchen.dart';
 
@@ -109,7 +110,7 @@ class _ShellState extends State<_Shell> {
       builder: (context) => AlertDialog(
         title: const Text('Удалить все локальные данные?'),
         content: const Text(
-          'Профиль, рецепты, продукты, остатки, настройки и ключи будут удалены с этого устройства. '
+          'Профиль, рецепты, продукты, остатки, план, историю, настройки и ключи будут удалены с этого устройства. '
           'Отменить действие нельзя.',
         ),
         actions: [
@@ -176,7 +177,16 @@ class _ShellState extends State<_Shell> {
         key: ValueKey(page),
       );
     }
-    if ([2, 3, 6].contains(page)) {
+    if (guest != null && failure == null && (page == 1 || page == 4)) {
+      return Schedule(
+        kitchen!,
+        guest!.profile,
+        guest!.revision,
+        page == 4,
+        key: ValueKey(page),
+      );
+    }
+    if ([1, 2, 3, 4, 6].contains(page)) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(20),

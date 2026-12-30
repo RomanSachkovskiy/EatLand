@@ -42,6 +42,29 @@ class Schema(unittest.TestCase):
             migrate(db)
             self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (3,))
 
+    def test_v3_plan_migration(self):
+        source = SOURCE.with_name("CipherStore.java").read_text()
+        ddl = re.findall(r'db\.execSQL\("([^"]+)"', source.split("if (version == 3) {")[1].split("db.setVersion(4)")[0])
+        self.assertEqual(len(ddl), 4)
+        db = self.db
+        db.execute("INSERT INTO product VALUES('p','g',1,'rice','{}')")
+        db.execute("INSERT INTO lot VALUES('l','g',1,'p',10,null,'{}')")
+        db.execute("INSERT INTO movement VALUES('m','g','op','l',1,10,'{}')")
+        db.commit()
+        for rollback in (True, False):
+            db.execute("BEGIN")
+            for sql in ddl:
+                db.execute(sql)
+            db.execute("PRAGMA user_version=4")
+            if rollback:
+                db.rollback()
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (3,))
+            else:
+                db.commit()
+                self.assertEqual(db.execute("SELECT epoch,revision FROM guest").fetchone(), (0, 7))
+            self.assertEqual(db.execute("SELECT remaining,delta FROM lot JOIN movement ON lot.id=movement.lot").fetchone(), (10, 10))
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_history_and_scope(self):
         db = self.db
         with self.assertRaises(sqlite3.IntegrityError):

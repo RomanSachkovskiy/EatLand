@@ -125,6 +125,7 @@ class Need {
 }
 
 class Estimate {
+  final draws = <String, Q>{};
   final needs = <Need>[];
   final known = <String>{};
   final totals = {for (final n in nutrients) n: Q(0)};
@@ -154,8 +155,11 @@ Estimate calculate(
   Iterable<RowData> lots,
   int portions,
   String today,
-  Profile? profile,
-) {
+  Profile? profile, {
+  Map<String, Q>? balance,
+  Map<String, RowData> current = const {},
+  bool? optionalOnly,
+}) {
   final result = Estimate();
   final ratio = Q(portions, recipe['portions']);
   final allergies = profile?.preferences[Preference.allergens]
@@ -163,10 +167,12 @@ Estimate calculate(
       .toSet();
   final excluded =
       profile?.preferences[Preference.exclusions]?.map(norm).toSet() ?? {};
-  for (final RowData item in recipe['items']) {
-    final RowData facts = item['facts'];
-    final String unit = item['unit'], name = facts['name'];
-    final amount = quantity(item['amount']) * ratio;
+  void checkRestrictions(RowData facts) {
+    final String name = facts['name'];
+    if (facts['deleted'] == true) {
+      result.blocked = true;
+      result.warnings.add('$name · продукт удалён, обновите рецепт');
+    }
     final allergens = (facts['allergens'] as String? ?? '')
         .split(',')
         .map(norm)
@@ -183,6 +189,17 @@ Estimate calculate(
           ((allergies?.isNotEmpty ?? false) || excluded.isNotEmpty))
         result.blocked = true;
     }
+  }
+
+  for (final RowData item in recipe['items']) {
+    if (optionalOnly != null && (item['optional'] == true) != optionalOnly)
+      continue;
+    final RowData facts = item['facts'];
+    final String unit = item['unit'], name = facts['name'];
+    final amount = quantity(item['amount']) * ratio;
+    checkRestrictions(facts);
+    final product = current[facts['id']];
+    if (product != null) checkRestrictions(product);
     final basis = convert(amount, unit, facts['base'], facts);
     for (final key in nutrients) {
       if (basis == null || facts[key] == null) {
@@ -207,7 +224,12 @@ Estimate calculate(
     if (group == null) result.needs.add(need);
     need.required = need.required + convert(amount, unit, need.unit, facts)!;
   }
-  final left = <String, Q>{};
+  // A restricted dish keeps its requirements for display but has no claim on stock.
+  if (balance != null && result.blocked) {
+    result.partialPrice = true;
+    return result;
+  }
+  final left = balance ?? <String, Q>{};
   String expiry(RowData lot) =>
       (lot['expiry'] ?? '') == '' ? '9999-12-31' : lot['expiry'];
   final sorted = lots.toList()
@@ -240,6 +262,7 @@ Estimate calculate(
         final take = available.compareTo(n.deficit) > 0 ? n.deficit : available;
         n.used = n.used + take;
         left[id] = stock - take / factor;
+        result.draws[id] = (result.draws[id] ?? Q(0)) + take / factor;
         if (lot['minor'] == null) {
           result.partialPrice = true;
         } else {

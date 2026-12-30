@@ -1,5 +1,9 @@
 # EatLand handoff
 
+## Android O1.3 candidate
+
+See [offline planning and storage v4](O13.md). Run all seven checks and storage verify for the new candidate.
+
 ## Android O1.2 candidate
 
 O1.2 adds personal recipes and lot inventory under the existing guest.

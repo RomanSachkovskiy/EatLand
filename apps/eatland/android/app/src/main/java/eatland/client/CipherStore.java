@@ -87,7 +87,15 @@ public final class CipherStore implements MainActivity.Store {
         if (version == 2) {
             Kitchen.migrate(db);
             db.setVersion(3);
-        } else if (version != 3) {
+            version = 3;
+        }
+        if (version == 3) {
+            db.execSQL("ALTER TABLE guest ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("CREATE TABLE meal(id TEXT PRIMARY KEY NOT NULL, guest TEXT NOT NULL REFERENCES guest(id), rev INTEGER NOT NULL CHECK(rev>0), version TEXT NOT NULL REFERENCES edition(id), data TEXT NOT NULL)");
+            db.execSQL("CREATE INDEX meal_page ON meal(guest,id)");
+            db.execSQL("CREATE TABLE meal_history(meal TEXT NOT NULL REFERENCES meal(id), rev INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(meal,rev))");
+            db.setVersion(4);
+        } else if (version != 4) {
             throw new Failure("schema");
         }
     }
@@ -113,7 +121,7 @@ public final class CipherStore implements MainActivity.Store {
         if (expected == null || current != expected.longValue() || payload == null) {
             throw new Failure("conflict");
         }
-        db.execSQL("UPDATE guest SET payload=?, revision=revision+1 WHERE id=? AND revision=?",
+        db.execSQL("UPDATE guest SET payload=?, revision=revision+1, epoch=epoch+1 WHERE id=? AND revision=?",
                 new Object[]{payload, id, current});
         return current + 1;
     }

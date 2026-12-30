@@ -11,6 +11,95 @@ import eatland.client.MainActivity.Failure;
 
 /** All calls run inside CipherStore's guest transaction. No arbitrary SQL from Flutter. */
 final class Kitchen {
+    private static String today() {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+    }
+
+    private static String date(String value) throws Failure {
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
+        fmt.setLenient(false);
+        java.util.Date parsed = fmt.parse(value,new java.text.ParsePosition(0));
+        check(parsed != null && value.equals(fmt.format(parsed)));
+        return value;
+    }
+
+    static JSONObject readRow(SQLiteDatabase db, String sql, String... args) throws Exception {
+        try (Cursor c = db.rawQuery(sql,args)) {
+            check(c.moveToFirst());
+            return new JSONObject(c.getString(0));
+        }
+    }
+
+    static JSONObject edition(SQLiteDatabase db,String version) throws Exception {
+        JSONObject recipe = readRow(db,"SELECT data FROM edition WHERE id=?",version);
+        for (String child : new String[]{"ingredient","step"}) {
+            JSONArray values = new JSONArray();
+            boolean items = child.equals("ingredient");
+            try (Cursor c = db.rawQuery("SELECT data FROM "+child+" WHERE version=? ORDER BY idx",new String[]{version})) {
+                while (c.moveToNext()) values.put(items ? new JSONObject(c.getString(0)) : c.getString(0));
+            }
+            recipe.put(items ? "items" : "steps",values);
+        }
+        return recipe;
+    }
+
+    private static void meal(SQLiteDatabase db,String guest,JSONObject row,long rev,int capacity,String action) throws Exception {
+        String id = row.getString("id"), version = uuid(row.getString("version"));
+        String day = date(row.getString("day"));
+        check(row.getString("slot").matches("Завтрак|Обед|Ужин|Перекус"));
+        long portions = Cooking.integer(row,"portions");
+        check(portions>0 && portions<=1000);
+        JSONArray takes = null;
+        check(action.matches("plan|delete|cook"));
+        row.remove("recipe");
+        row.remove("receipt");
+        row.put("status","plan");
+        if (rev==1) {
+            check(action.equals("plan"));
+            JSONObject recipe = readRow(db,"SELECT data FROM recipe WHERE version=? AND guest=?",version,guest);
+            check(!recipe.optBoolean("deleted") && !recipe.optBoolean("archived"));
+        } else {
+            JSONObject old = readRow(db,"SELECT data FROM meal WHERE id=? AND guest=?",id,guest);
+            check(old.getString("status").equals("plan") && version.equals(old.getString("version")));
+            row.put("created",old.getLong("created"));
+            if (!action.equals("plan")) {
+                check(day.equals(old.getString("day")) && row.getString("slot").equals(old.getString("slot"))
+                        && row.getInt("portions")==old.getInt("portions"));
+                if (action.equals("cook")) {
+                    takes = Cooking.verified(db,guest,old,row.optJSONArray("takes"),today());
+                }
+                row.put("status",action);
+            }
+        }
+        if (action.equals("cook")) {
+            JSONArray receipt = new JSONArray();
+            check(takes.length()>0);
+            for (int i=0;i<takes.length();i++) {
+                JSONObject take = takes.getJSONObject(i);
+                String key = uuid(take.getString("id"));
+                JSONObject lot = readRow(db,"SELECT data FROM lot WHERE id=? AND guest=?",key,guest);
+                long amount = take.getLong("amount"), remaining = lot.getLong("remaining");
+                String expiry = date(lot.getString("expiry"));
+                check(amount>0 && amount<=remaining && take.getLong("rev")==lot.getLong("rev"));
+                check(expiry.compareTo(day)>=0 && expiry.compareTo(today())>=0);
+                check(scalar(db,"SELECT count(*) FROM ingredient WHERE version=? AND product=?",version,lot.getString("product"))>0);
+                receipt.put(new JSONObject(lot.toString()).put("remaining",amount));
+                long next = lot.getLong("rev")+1;
+                lot.put("remaining",remaining-amount).put("rev",next).put("updated",row.getLong("updated"))
+                        .put("event",new JSONObject().put("id",UUID.randomUUID().toString())
+                        .put("operation",UUID.randomUUID().toString()).put("origin","meal")
+                        .put("meal",id).put("type","Расход").put("delta",-amount));
+                stock(db,guest,lot,next,capacity);
+            }
+            row.put("receipt",receipt);
+        }
+        row.remove("takes");
+        db.execSQL(rev==1 ? "INSERT INTO meal(rev,version,data,id,guest) VALUES(?,?,?,?,?)"
+                : "UPDATE meal SET rev=?,version=?,data=? WHERE id=? AND guest=?",
+                new Object[]{rev,version,row.toString(),id,guest});
+        db.execSQL("INSERT INTO meal_history VALUES(?,?,?)",new Object[]{id,rev,row.toString()});
+    }
+
     private static final String[] SCHEMA = {
         "CREATE TRIGGER one_guest BEFORE INSERT ON guest WHEN EXISTS(SELECT 1 FROM guest) BEGIN SELECT RAISE(ABORT,'scope'); END",
         "CREATE TABLE product(id TEXT PRIMARY KEY NOT NULL, guest TEXT NOT NULL REFERENCES guest(id), rev INTEGER NOT NULL CHECK(rev>0), name TEXT NOT NULL, data TEXT NOT NULL)",
@@ -56,19 +145,32 @@ final class Kitchen {
     static String execute(SQLiteDatabase db, String guest, String request, int capacity) throws Exception {
         JSONObject command = new JSONObject(request);
         String table = command.getString("table");
-        check(table.matches("product|recipe|lot|movement|setting"));
+        check(table.matches("product|recipe|lot|movement|setting|meal|clock"));
         check(scalar(db,"SELECT count(*) FROM guest WHERE id=?",guest)==1);
+        long epoch = scalar(db,"SELECT epoch FROM guest WHERE id=?",guest);
+        if (table.equals("clock")) return new JSONObject().put("epoch",epoch)
+                .put("profile",scalar(db,"SELECT revision FROM guest WHERE id=?",guest)).toString();
         if (!command.has("row")) return page(db, guest, table, command);
         check(!table.equals("movement"));
         JSONObject row = command.getJSONObject("row");
         String id = uuid(row.getString("id"));
         long rev = scalar(db,"SELECT rev FROM "+table+" WHERE guest=? AND id=?",guest,id);
-        check(rev == row.getLong("rev"));
+        check(rev == Cooking.integer(row,"rev"));
         row.put("rev", ++rev);
         long now = System.currentTimeMillis();
         row.put("updated", now);
         if (rev == 1) row.put("created",now);
-        if (table.equals("lot")) {
+        boolean purchase = command.optBoolean("purchase");
+        if (table.equals("meal") || purchase) {
+            check(Cooking.integer(command,"epoch")==epoch && today().equals(command.getString("today")));
+        }
+        if (table.equals("meal")) {
+            meal(db,guest,row,rev,capacity,command.getString("action"));
+        } else if (table.equals("lot")) {
+            if (purchase) {
+                check(rev==1 && date(row.getString("expiry")).compareTo(today())>=0);
+                row.getJSONObject("event").put("origin","shopping");
+            }
             stock(db, guest, row, rev, capacity);
         } else if (table.equals("recipe")) {
             recipe(db, guest, row, rev, command.optBoolean("edit"));
@@ -82,6 +184,7 @@ final class Kitchen {
             db.execSQL(rev==1 ? "INSERT INTO setting(rev,data,id,guest) VALUES(?,?,?,?)"
                     : "UPDATE setting SET rev=?,data=? WHERE id=? AND guest=?",new Object[]{rev,row.toString(),id,guest});
         }
+        db.execSQL("UPDATE guest SET epoch=epoch+1 WHERE id=?",new Object[]{guest});
         return row.toString();
     }
 
@@ -153,7 +256,7 @@ final class Kitchen {
         db.execSQL(rev==1 ? "INSERT INTO lot(rev,product,remaining,expiry,data,id,guest) VALUES(?,?,?,?,?,?,?)"
                 : "UPDATE lot SET rev=?,product=?,remaining=?,expiry=?,data=? WHERE id=? AND guest=?",
                 new Object[]{rev,product,next,row.optString("expiry"),row.toString(),id,guest});
-        event.put("lot",id).put("rev",rev).put("unit",row.getString("unit")).put("time",row.getLong("updated")).put("source","manual");
+        event.put("lot",id).put("rev",rev).put("unit",row.getString("unit")).put("time",row.getLong("updated")).put("source",event.optString("origin","manual"));
         db.execSQL("INSERT INTO movement VALUES(?,?,?,?,?,?,?)",
                 new Object[]{uuid(event.getString("id")),guest,operation,id,rev,next-old,event.toString()});
     }
@@ -168,6 +271,7 @@ final class Kitchen {
             while(c.moveToNext()) {
                 JSONObject row=new JSONObject(c.getString(0));
                 if(recipes) row.put("favorite",!c.isNull(2)).put("items",new JSONArray()).put("steps",new JSONArray());
+                if (table.equals("meal")) row.put("recipe",edition(db,row.getString("version")));
                 rows.put(recipes?c.getString(1):row.getString("id"),row);
             }
         }

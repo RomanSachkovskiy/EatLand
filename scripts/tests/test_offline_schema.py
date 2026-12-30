@@ -16,7 +16,7 @@ class OfflineSchemaTests(unittest.TestCase):
         self.sql = re.findall(r'db\.execSQL\("([^"]+)"', source)
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
-        self.execute("CREATE TABLE")
+        self.execute("CREATE TABLE guest")
         self.execute("INSERT INTO", ("guest-a",))
         self.db.commit()
 
@@ -26,18 +26,20 @@ class OfflineSchemaTests(unittest.TestCase):
 
     def test_interrupted_migration_and_compare_and_swap(self):
         self.db.execute("BEGIN")
-        self.execute("ALTER TABLE")
+        self.execute("ALTER TABLE guest ADD COLUMN revision")
+        self.execute("ALTER TABLE guest ADD COLUMN epoch")
         self.execute("UPDATE", ("discard", "guest-a", 0))
         self.db.rollback()
         self.assertEqual(self.db.execute("SELECT * FROM guest").fetchall(), [("guest-a", None)])
-        self.execute("ALTER TABLE")
+        self.execute("ALTER TABLE guest ADD COLUMN revision")
+        self.execute("ALTER TABLE guest ADD COLUMN epoch")
         self.assertEqual(self.execute("UPDATE", ("first", "guest-a", 0)).rowcount, 1)
         self.assertEqual(self.execute("UPDATE", ("stale", "guest-a", 0)).rowcount, 0)
         self.assertEqual(self.execute("UPDATE", ("other", "guest-b", 1)).rowcount, 0)
         self.db.commit()
         self.execute("UPDATE", ("discard", "guest-a", 1))
         self.db.rollback()
-        self.assertEqual(self.db.execute("SELECT * FROM guest").fetchall(), [("guest-a", "first", 1)])
+        self.assertEqual(self.db.execute("SELECT * FROM guest").fetchall(), [("guest-a", "first", 1, 1)])
 
     def test_backup_exclusions(self):
         app = ElementTree.parse(SRC / "main/AndroidManifest.xml").find("application")

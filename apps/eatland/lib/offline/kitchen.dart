@@ -39,9 +39,18 @@ class KitchenRepository {
     return List<RowData>.from(jsonDecode(data));
   }
 
-  Future<void> load() async {
+  Future<RowData> clock() async =>
+      jsonDecode(await send(guest, jsonEncode({'table': 'clock'})));
+  Future<int?> load({int? profileRevision}) async {
+    final before = profileRevision == null ? null : await clock();
     final snapshot = <String, List<RowData>>{};
-    for (final table in ['product', 'lot', 'recipe', 'setting']) {
+    for (final table in [
+      'product',
+      'lot',
+      'recipe',
+      'setting',
+      if (before != null) 'meal',
+    ]) {
       final records = <RowData>[];
       while (true) {
         final batch = await page(table, offset: records.length);
@@ -50,7 +59,16 @@ class KitchenRepository {
       }
       snapshot[table] = records;
     }
+    if (before != null) {
+      if (before['profile'] != profileRevision)
+        throw const FormatException(
+          'Профиль изменён. Откройте приложение заново.',
+        );
+      if ((await clock())['epoch'] != before['epoch'])
+        throw const FormatException('Данные изменились. Обновите список.');
+    }
     tables.addAll(snapshot);
+    return before?['epoch'];
   }
 
   int get threshold => rows('setting').firstOrNull?['days'] ?? 3;
@@ -59,7 +77,14 @@ class KitchenRepository {
           .where((l) => l['remaining'] > 0)
           .map<String>((l) => l['product'])
           .toSet();
-  Future<RowData> save(String table, RowData row, {bool edit = false}) async {
+  Future<RowData> save(
+    String table,
+    RowData row, {
+    bool edit = false,
+    int? epoch,
+    String? today,
+    String action = 'plan',
+  }) async {
     if (table == 'lot') {
       final active = positions;
       if (row['remaining'] > 0 &&
@@ -71,7 +96,17 @@ class KitchenRepository {
       final RowData saved = jsonDecode(
         await send(
           guest,
-          jsonEncode({'table': table, 'row': row, 'edit': edit}),
+          jsonEncode({
+            'table': table,
+            'row': row,
+            'edit': edit,
+            if (epoch != null) ...{
+              'epoch': epoch,
+              'today': today,
+              'action': action,
+              'purchase': table == 'lot',
+            },
+          }),
         ),
       );
       final list = tables.putIfAbsent(table, () => []);
