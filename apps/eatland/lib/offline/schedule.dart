@@ -226,16 +226,24 @@ class _ScheduleState extends State<Schedule> {
       await task();
     } catch (e) {
       error = e is FormatException
-          ? '${e.message} Проверьте обновлённый расчёт и подтвердите заново.'
+          ? e.message
           : 'Проверьте результат операции после обновления.';
     }
     if (!mounted) return;
     try {
       today = localDay();
       epoch = await db.load(profileRevision: widget.revision);
+      if (db.notice.isNotEmpty) {
+        error = db.notice;
+      } else if (error.isNotEmpty) {
+        error += ' Проверьте обновлённый расчёт и подтвердите заново.';
+      }
     } catch (e) {
       epoch = null;
-      error = e is FormatException ? e.message : 'Не удалось загрузить данные';
+      final cause = e is FormatException
+          ? e.message
+          : 'Не удалось загрузить данные';
+      error = {error, db.notice, cause}.where((s) => s.isNotEmpty).join(' ');
     }
     if (mounted) setState(() => busy = false);
   }
@@ -481,6 +489,13 @@ class _ScheduleState extends State<Schedule> {
     else if (menu.shopping.isNotEmpty &&
         !menu.shopping.any((n) => n.deficit.positive))
       const Text('Покупки не нужны'),
+    if (menu.shopping.any((n) => n.deficit.positive))
+      const Text(
+        'Расчёт для выбранных дней: по одной новой партии на строку. '
+        'Срок каждой — до последнего дня готовки включительно или позже. '
+        'По сроку и ID они идут после всех имеющихся партий. '
+        'При другом порядке или частичной покупке проверьте пересчёт.',
+      ),
     for (final n in menu.shopping)
       Card(
         child: Padding(
@@ -489,6 +504,19 @@ class _ScheduleState extends State<Schedule> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(n.summary),
+              if (n.deficit.positive && (n.deficit * Q(scale)).d != BigInt.one)
+                Text('Точный дефицит: ${n.deficit.n}/${n.deficit.d} ${n.unit}'),
+              if (n.exceedsLot)
+                const Text(
+                  'Превышен размер партии. Покупайте по частям с пересчётом.',
+                )
+              else if (n.deficit.positive && n.conservative)
+                Text(
+                  'С запасом: ${n.purchase.show()} ${n.unit}. '
+                  'Порядок новых партий неизвестен. Возможен излишек.',
+                )
+              else if (n.deficit.positive)
+                Text('Купить минимум: ${n.purchase.show()} ${n.unit}'),
               if (n.reasons.contains('нет коэффициента'))
                 const Text('Для пересчёта нужна плотность или масса штуки.'),
               if (n.deficit.positive)
@@ -515,11 +543,11 @@ class _ScheduleState extends State<Schedule> {
   @override
   Widget build(BuildContext context) {
     if (busy) return const Center(child: Text('Обновляем план…'));
-    if (epoch == null)
+    if (epoch == null || db.unavailable)
       return Center(
         child: TextButton(
           onPressed: () => run(() async {}),
-          child: Text('$error · Повторить'),
+          child: Text('$error · Повторить чтение'),
         ),
       );
     final menu = Menu(

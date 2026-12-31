@@ -49,17 +49,20 @@ public final class CipherStore implements MainActivity.Store {
                     throw new Failure("unavailable");
                 }
             }
+            String request = call.method.equals("kitchen") ? call.argument("request") : null;
             db.beginTransaction();
             try {
                 migrate(db, id, create);
                 Map<String, Object> row = read(db, id);
                 Object result = open ? row : call.method.equals("kitchen")
-                        ? Kitchen.execute(db, id, call.argument("request"), 10) : save(db, call, row, id);
+                        ? Kitchen.begin(db, id, request, 10) : save(db, call, row, id);
                 db.setTransactionSuccessful();
-                return result;
+                if (result != null || !call.method.equals("kitchen")) return result;
             } finally {
                 db.endTransaction();
             }
+            // Only a freshly committed intent may reach this transaction.
+            return Kitchen.finish(db, id, request, 10);
         } finally {
             Arrays.fill(secret, (byte) 0);
         }
@@ -95,7 +98,14 @@ public final class CipherStore implements MainActivity.Store {
             db.execSQL("CREATE INDEX meal_page ON meal(guest,id)");
             db.execSQL("CREATE TABLE meal_history(meal TEXT NOT NULL REFERENCES meal(id), rev INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(meal,rev))");
             db.setVersion(4);
-        } else if (version != 4) {
+            version = 4;
+        }
+        if (version == 4) {
+            db.execSQL("CREATE TABLE kitchen_intent(seq INTEGER PRIMARY KEY, guest TEXT NOT NULL REFERENCES guest(id), token TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, base INTEGER NOT NULL CHECK(base>=0), state TEXT NOT NULL CHECK(state IN ('pending','applied','aborted')), result TEXT, UNIQUE(guest,token), CHECK((state='applied')=(result IS NOT NULL)))");
+            db.execSQL("CREATE INDEX kitchen_latest ON kitchen_intent(guest,seq DESC)");
+            db.execSQL("CREATE UNIQUE INDEX kitchen_pending ON kitchen_intent(guest) WHERE state='pending'");
+            db.setVersion(5);
+        } else if (version != 5) {
             throw new Failure("schema");
         }
     }

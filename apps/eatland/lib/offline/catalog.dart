@@ -66,7 +66,7 @@ class _CatalogState extends State<Catalog> {
       failed = false;
     });
     try {
-      if (db.tables.isEmpty) await db.load();
+      await db.load();
     } catch (_) {
       failed = true;
     }
@@ -122,6 +122,7 @@ class _CatalogState extends State<Catalog> {
     final owned = p?[Preference.appliances]?.map(norm);
     if (preferences &&
         (e.blocked ||
+            e.optionalRisk ||
             kitchens != null &&
                 kitchens.isNotEmpty &&
                 !kitchens.contains(norm(row['cuisine'] ?? '')) ||
@@ -140,9 +141,11 @@ class _CatalogState extends State<Catalog> {
       return false;
     return switch (filter) {
       'Всё есть' => e.status == 'Всё есть',
-      'Не хватает одного' => !e.blocked && !e.incomplete && e.shortCount == 1,
-      'До двух' => !e.blocked && !e.incomplete && e.shortCount <= 2,
-      'Неопределённость' => e.incomplete,
+      'Не хватает одного' =>
+        !e.blocked && !e.optionalRisk && !e.incomplete && e.shortCount == 1,
+      'До двух' =>
+        !e.blocked && !e.optionalRisk && !e.incomplete && e.shortCount <= 2,
+      'Неопределённость' => e.incomplete || e.optionalRisk,
       _ => true,
     };
   }
@@ -150,15 +153,19 @@ class _CatalogState extends State<Catalog> {
   @override
   Widget build(BuildContext context) {
     if (loading) return const Center(child: CircularProgressIndicator());
-    if (failed)
+    if (failed || db.unavailable)
       return Center(
         child: FilledButton(
           onPressed: load,
-          child: const Text('Данные недоступны. Повторить'),
+          child: Text(
+            db.notice.isEmpty
+                ? 'Данные недоступны. Повторить'
+                : '${db.notice} Повторить чтение',
+          ),
         ),
       );
     final recipes = table == 'recipe', stock = table == 'lot';
-    final products = {for (final p in db.rows('product')) p['id']: p};
+    final products = db.products;
     final groups = <String, List<RowData>>{};
     for (final l in db.rows('lot')) {
       groups.putIfAbsent(l['product'], () => []).add(l);
@@ -173,6 +180,7 @@ class _CatalogState extends State<Catalog> {
         portions ?? row['portions'],
         today,
         widget.profile,
+        current: products,
       );
     }
 
@@ -240,6 +248,7 @@ class _CatalogState extends State<Catalog> {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (db.notice.isNotEmpty) Text(db.notice),
                     Text(
                       sections[table]!,
                       style: Theme.of(context).textTheme.headlineMedium
@@ -251,10 +260,7 @@ class _CatalogState extends State<Catalog> {
                         IconButton(
                           tooltip: 'Обновить',
                           icon: const Icon(Icons.refresh),
-                          onPressed: () {
-                            db.tables.clear();
-                            load();
-                          },
+                          onPressed: load,
                         ),
                         for (final k in sections.keys)
                           if (k != table)
@@ -401,8 +407,9 @@ class _CatalogState extends State<Catalog> {
               style: FilledButton.styleFrom(backgroundColor: color),
               onPressed: () async {
                 final row = await editRow(context, db, table);
-                if (mounted && row != null) {
-                  setState(() {});
+                if (!mounted) return;
+                setState(() {});
+                if (row != null && !db.unavailable) {
                   await open(table, row);
                 }
               },
@@ -505,6 +512,7 @@ class _DetailsState extends State<Details> {
       count,
       dateKey(DateTime.now()),
       widget.profile,
+      current: db.products,
     );
     final factor = Q(row['portions'], count);
     return [
@@ -515,6 +523,7 @@ class _DetailsState extends State<Details> {
           final plan = await draft(context, day, recipe: row, count: count);
           if (plan == null) return;
           await db.save('meal', plan, epoch: clock['epoch'], today: day);
+          await db.load(profileRevision: clock['profile']);
           if (mounted)
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Блюдо добавлено в план')),
@@ -662,7 +671,20 @@ class _DetailsState extends State<Details> {
       }),
   ];
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    if (!db.unavailable) return details(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(titles[table]!)),
+      body: Center(
+        child: TextButton(
+          onPressed: busy ? null : () => Navigator.pop(context),
+          child: Text('${db.notice} Вернуться к списку для сверки'),
+        ),
+      ),
+    );
+  }
+
+  Widget details(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(titles[table]!)),
     body: SafeArea(
       child: ListView(

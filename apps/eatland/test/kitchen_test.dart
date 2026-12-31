@@ -37,13 +37,18 @@ const day = '2026-12-21';
 
 class Store {
   final tables = <String, List<RowData>>{};
+  int epoch = 0;
   Future<String> call(String guest, String json) async {
     expect(guest, 'synthetic');
     final cmd = jsonDecode(json);
+    if (cmd['table'] == 'clock') {
+      return jsonEncode({'epoch': epoch, 'profile': 0});
+    }
     final list = tables.putIfAbsent(cmd['table'], () => []);
     final RowData? row = cmd['row'];
     if (row == null)
       return jsonEncode(list.skip(cmd['offset']).take(64).toList());
+    epoch++;
     row['rev']++;
     list.removeWhere((r) => r['id'] == row['id']);
     list.add(row);
@@ -52,6 +57,76 @@ class Store {
 }
 
 void main() {
+  test('F1 current and edition restrictions are cumulative', () {
+    final profile = Profile(
+      preferences: {
+        Preference.allergens: [' орех '],
+        Preference.exclusions: ['Крупа'],
+      },
+    );
+    final original = cloneRow(recipe(100));
+    final snapshot = jsonEncode(original);
+    Estimate check(RowData current) => calculate(
+      original,
+      [lot('a', 100, day)],
+      2,
+      day,
+      profile,
+      current: {'rice': current},
+    );
+    for (final change in [
+      {'allergens': 'Соя, ОРЕХ'},
+      {'name': 'КРУПА'},
+      {'deleted': true},
+      {'known': false},
+    ]) {
+      final result = check({...rice, ...change});
+      expect(result.blocked, isTrue);
+      expect(result.status, isNot('Всё есть'));
+      expect(result.warnings, isNotEmpty);
+    }
+    expect(jsonEncode(original), snapshot);
+    original['items'].first['facts']['allergens'] = 'Орех';
+    expect(check(rice).blocked, isTrue);
+  });
+
+  testWidgets('F1 catalog filter and details use current facts', (t) async {
+    final store = Store();
+    store.tables['product'] = [
+      {...rice, 'allergens': 'ОРЕХ'},
+    ];
+    store.tables['recipe'] = [
+      {
+        ...recipe(100),
+        'id': 'r',
+        'normalized': 'каша',
+        'name': 'Каша',
+        'steps': ['Сварить'],
+      },
+    ];
+    store.tables['lot'] = [lot('a', 100, '2099-12-31')];
+    final profile = Profile(
+      preferences: {
+        Preference.allergens: ['Орех'],
+      },
+    );
+    final db = KitchenRepository('synthetic', send: store.call);
+    await t.pumpWidget(
+      MaterialApp(home: Scaffold(body: Catalog(db, profile, 'recipe'))),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('Ограничения профиля'), findsOneWidget);
+    await t.tap(find.text('Каша'));
+    await t.pumpAndSettle();
+    expect(find.text('Рис · ограничение профиля'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.text('Всё есть'));
+    await t.pumpAndSettle();
+    expect(find.text('Каша'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
   test('Russian search, decimal limits, dimensions and reversibility', () {
     expect(norm('  Ёж   РИС '), 'еж рис');
     expect(raw('0,001'), 1000);

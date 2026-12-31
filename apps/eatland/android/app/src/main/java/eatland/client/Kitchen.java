@@ -142,6 +142,101 @@ final class Kitchen {
         return value;
     }
 
+    // The channel never dispatches a raw row directly to execute(). Bind the
+    // exact serialized request, including guest, row, expected revisions and day.
+    private static JSONObject latest(SQLiteDatabase db, String guest) throws Exception {
+        try (Cursor c = db.rawQuery("SELECT token,kind,state,base FROM kitchen_intent WHERE guest=? ORDER BY seq DESC LIMIT 1",
+                new String[]{guest})) {
+            if (!c.moveToFirst()) return new JSONObject().put("token","");
+            return new JSONObject().put("token",c.getString(0)).put("kind",c.getString(1))
+                    .put("state",c.getString(2)).put("base",c.getLong(3));
+        }
+    }
+
+    private static void validate(JSONObject command, String guest, long epoch) throws Exception {
+        check(guest.equals(command.getString("scope")));
+        check(Cooking.integer(command,"base")==epoch);
+        String table=command.getString("table");
+        check(table.matches("meal|lot|product|recipe|setting"));
+        if (command.optBoolean("purchase")) check(table.equals("lot"));
+        if (table.equals("meal") || command.optBoolean("purchase")) {
+            check(Cooking.integer(command,"epoch")==epoch && today().equals(command.getString("today")));
+        }
+    }
+
+    // First transaction, including migration and scope verification in CipherStore.
+    // null means newly reserved. Existing tokens can never authorize a second run.
+    static String begin(SQLiteDatabase db, String guest, String request, int capacity) throws Exception {
+        JSONObject command = new JSONObject(request);
+        check(scalar(db,"SELECT count(*) FROM guest WHERE id=?",guest)==1);
+        String table = command.getString("table");
+        if (!command.has("row")) {
+            if (table.equals("clock")) {
+                JSONObject clock = new JSONObject(execute(db,guest,request,capacity));
+                return clock.put("last",latest(db,guest)).toString();
+            }
+            if (table.equals("settle")) {
+                // Fence a stranded reservation. Never execute it during recovery.
+                String token=uuid(command.getString("token"));
+                check(guest.equals(command.getString("scope")));
+                check(token.equals(latest(db,guest).getString("token")));
+                db.execSQL("UPDATE kitchen_intent SET state='aborted' WHERE guest=? AND token=? AND state='pending'",
+                        new Object[]{guest,token});
+                return latest(db,guest).toString();
+            }
+            if (table.equals("receipt")) {
+                String token=uuid(command.getString("token"));
+                check(guest.equals(command.getString("scope")));
+                JSONObject reply=new JSONObject().put("token",token);
+                try (Cursor c=db.rawQuery("SELECT state,body=?,base FROM kitchen_intent WHERE guest=? AND token=?",
+                        new String[]{command.getString("body"),guest,token})) {
+                    if (!c.moveToFirst()) return reply.put("state","absent").toString();
+                    check(c.getInt(1)==1);
+                    return reply.put("state",c.getString(0)).put("base",c.getLong(2)).toString();
+                }
+            }
+            return execute(db,guest,request,capacity);
+        }
+        String token=uuid(command.getString("token"));
+        check(guest.equals(command.getString("scope")));
+        try (Cursor c=db.rawQuery("SELECT body=?,state,result FROM kitchen_intent WHERE guest=? AND token=?",
+                new String[]{request,guest,token})) {
+            if (c.moveToFirst()) {
+                check(c.getInt(0)==1 && "applied".equals(c.getString(1)));
+                return c.getString(2);
+            }
+        }
+        long epoch=scalar(db,"SELECT epoch FROM guest WHERE id=?",guest);
+        validate(command,guest,epoch);
+        JSONObject last=latest(db,guest);
+        check(command.getString("previous").equals(last.getString("token")));
+        check(!"pending".equals(last.optString("state")));
+        String kind=command.optBoolean("purchase") ? "buy" :
+                table.equals("meal") ? command.getString("action") : table;
+        db.execSQL("INSERT INTO kitchen_intent(guest,token,kind,body,base,state) VALUES(?,?,?,?,?,'pending')",
+                new Object[]{guest,token,kind,request,epoch});
+        return null;
+    }
+
+    static String finish(SQLiteDatabase db, String guest, String request, int capacity) throws Exception {
+        db.beginTransaction();
+        try {
+            JSONObject command=new JSONObject(request);
+            String token=uuid(command.getString("token"));
+            long epoch=scalar(db,"SELECT epoch FROM guest WHERE id=?",guest);
+            validate(command,guest,epoch);
+            check(scalar(db,"SELECT count(*) FROM kitchen_intent WHERE guest=? AND token=? AND body=? AND state='pending'",
+                    guest,token,request)==1);
+            // execute rechecks row revision, FEFO, profile, preview and lot revisions.
+            String result=execute(db,guest,request,capacity);
+            db.execSQL("UPDATE kitchen_intent SET result=?,state='applied' WHERE guest=? AND token=? AND state='pending'",
+                    new Object[]{result,guest,token});
+            check(scalar(db,"SELECT changes()")==1);
+            db.setTransactionSuccessful();
+            return result;
+        } finally { db.endTransaction(); }
+    }
+
     static String execute(SQLiteDatabase db, String guest, String request, int capacity) throws Exception {
         JSONObject command = new JSONObject(request);
         String table = command.getString("table");

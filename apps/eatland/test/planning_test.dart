@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:eatland/offline/catalog.dart';
 import 'package:eatland/offline/kitchen.dart';
 import 'package:eatland/offline/measures.dart';
 import 'package:eatland/offline/planning.dart';
@@ -9,7 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'kitchen_test.dart' show recipe, lot, day;
+import 'kitchen_test.dart' show recipe, lot, day, rice;
 
 RowData meal(String id, String date) => {
   'id': id,
@@ -50,6 +51,146 @@ void main() {
     unsafe['recipe']['items'] = items;
     return [unsafe, meal('b', date)];
   }
+
+  test('F1 optional risk warns without taking or blocking the safe dish', () {
+    final m = cloneRow(meal('a', day));
+    m['recipe']['items'].add({
+      'product': 'nut',
+      'optional': true,
+      'unit': 'г',
+      'amount': scale,
+      'facts': {...rice, 'id': 'nut', 'name': 'Добавка'},
+    });
+    final before = jsonEncode(m);
+    final menu = Menu(
+      [m],
+      [lot('a', 100, day), lot('b', 1, day)..['product'] = 'nut'],
+      day,
+      profileWithNut,
+      products: [
+        rice,
+        {...rice, 'id': 'nut', 'name': 'Добавка', 'allergens': 'ОРЕХ'},
+      ],
+    );
+    final dish = menu.dishes.single;
+    expect(dish.ready, isTrue);
+    expect(dish.takes.single['id'], 'a');
+    expect(menu.shopping.single.id, 'rice');
+    expect(dish.estimate.optionalRisk, isTrue);
+    expect(
+      menu.totals.warnings,
+      contains('Добавка (по желанию) · ограничение профиля'),
+    );
+    expect(jsonEncode(m), before);
+  });
+
+  RowData fraction(String id, String date, String unit, int amount, int base) {
+    final m = cloneRow(meal(id, date));
+    m['portions'] = 1;
+    m['recipe']['portions'] = base;
+    m['recipe']['items'] = [
+      {'product': 'rice', 'facts': rice, 'amount': amount, 'unit': unit},
+    ];
+    return m;
+  }
+
+  test('F5 two halves need two pieces, partial purchase counted once', () {
+    final next = shift(day, 1);
+    final meals = [
+      fraction('b', next, 'шт', scale, 2),
+      fraction('a', day, 'шт', scale, 2),
+    ];
+    final stock = <RowData>[];
+    Menu menu() => Menu(meals, stock, day, null);
+    final need = menu().shopping.single;
+    expect(need.deficit.show(), '1');
+    expect(need.purchase.show(), '2');
+    expect(need.conservative, isFalse);
+    expect(need.required.show(), '1');
+    stock.add(lot('early', 1, day)..['unit'] = 'шт');
+    expect(menu().shopping.single.deficit.show(), '0,5');
+    expect(menu().shopping.single.purchase.show(), '1');
+    stock.add(lot('late', 1, next)..['unit'] = 'шт');
+    final covered = menu();
+    expect(covered.shopping.single.purchase.positive, isFalse);
+    expect(covered.dishes.first.takes.single['id'], 'early');
+    expect(covered.dishes.last.takes.single['id'], 'late');
+    expect(covered.dishes.every((d) => d.ready), isTrue);
+    stock.last['expiry'] = day;
+    expect(menu().shopping.single.purchase.show(), '1');
+  });
+
+  for (final mlFirst in [true, false]) {
+    test('F5 shared FEFO across historical versions, mlFirst=$mlFirst', () {
+      RowData version(String id, String unit, {bool density = false}) {
+        final m = fraction(id, day, unit, scale, 1);
+        m['version'] = m['recipe']['version'] = 'edition-$id';
+        m['recipe']['items'].first['facts'] = {
+          ...rice,
+          if (density) 'density': scale,
+        };
+        return m;
+      }
+
+      final rows = [
+        version('A', 'г'),
+        version('B', 'мл'),
+        version('C', 'г', density: true),
+        version('D', 'мл'),
+      ];
+      final menu = Menu(rows, [], day, null);
+      final grams = menu.shopping.first;
+      final ml = menu.shopping.last;
+      expect(grams.unit, 'г');
+      expect(ml.unit, 'мл');
+      expect(grams.deficit.show(), '2');
+      expect(ml.deficit.show(), '2');
+      expect(grams.conservative && ml.conservative, isTrue);
+      expect(grams.purchase.show(), '2');
+      expect(ml.purchase.show(), '3');
+
+      Menu replay(Q mass, Q volume) => Menu(
+        rows,
+        [
+          lot(mlFirst ? 'b' : 'a', int.parse(mass.show()), day),
+          lot(mlFirst ? 'a' : 'b', int.parse(volume.show()), day)
+            ..['unit'] = 'мл',
+        ],
+        day,
+        null,
+      );
+      final old = replay(Q(2), Q(2));
+      expect(old.dishes.last.ready, !mlFirst);
+      expect(old.dishes[2].takes.single['id'], 'a');
+      final covered = replay(grams.purchase, ml.purchase);
+      expect(covered.dishes.every((d) => d.ready), isTrue);
+      expect(covered.shopping.every((n) => !n.deficit.positive), isTrue);
+      expect(covered.dishes.last.takes.single['id'], mlFirst ? 'a' : 'b');
+    });
+  }
+
+  test('F5 thirds of a micro-unit, incompatible groups and exclusions', () {
+    final rows = [
+      for (final id in ['a', 'b', 'c']) fraction(id, day, 'г', 1, 3),
+      fraction('d', day, 'мл', 1, 3),
+      shared(day).first..['id'] = 'z',
+    ];
+    final menu = Menu(rows, [], day, profileWithNut);
+    expect(menu.shopping, hasLength(2));
+    expect(menu.shopping.first.deficit.compareTo(Q(1, scale)), 0);
+    expect(menu.shopping.first.purchase.compareTo(Q(3, scale)), 0);
+    expect(menu.shopping.last.purchase.compareTo(Q(1, scale)), 0);
+    expect(menu.restricted, isNotEmpty);
+    expect(menu.restricted.every((n) => !n.purchase.positive), isTrue);
+    final supplied = Menu(
+      rows,
+      [lot('micro', 1, day)..['remaining'] = 3],
+      day,
+      profileWithNut,
+    );
+    expect(supplied.shopping.first.deficit.positive, isFalse);
+    expect(supplied.shopping.last.purchase.compareTo(Q(1, scale)), 0);
+  });
 
   test('R02 blocked first dish neither reserves rice nor exposes nuts', () {
     final lots = [lot('late', 40, '2099-12-31'), lot('early', 10, day)];
@@ -269,6 +410,364 @@ void main() {
     expect(cooked.totals.costs['RUB']!.show(), '1000');
     expect(withdrawal(Q(1, 3), 'шт'), scale);
   });
+  testWidgets('F7 saved cook then failed load hides stale stock on reopen', (
+    t,
+  ) async {
+    final date = localDay();
+    final stock = lot('12345678', 30, date)
+      ..addAll({'location': 'Дом', 'rev': 1});
+    final m = fraction('a', date, 'г', 20 * scale, 1);
+    var writes = 0;
+    var fail = false;
+    final db = KitchenRepository(
+      'guest',
+      send: (g, r) async {
+        final cmd = jsonDecode(r);
+        if (cmd['table'] == 'clock') {
+          return jsonEncode({'epoch': writes, 'profile': 0});
+        }
+        if (cmd['row'] != null) {
+          writes++;
+          stock['remaining'] = 10 * scale;
+          stock['rev'] = 2;
+          m.addAll({
+            'status': 'cook',
+            'rev': 2,
+            'receipt': [lot('12345678', 20, date)],
+          });
+          fail = true;
+          return jsonEncode(m);
+        }
+        if (fail && cmd['table'] == 'recipe') throw StateError('read');
+        return jsonEncode(switch (cmd['table']) {
+          'meal' => [m],
+          'lot' => [stock],
+          'product' => [rice],
+          _ => [],
+        });
+      },
+    );
+    final epoch = await db.load(profileRevision: 0);
+    final menu = Menu(db.rows('meal'), db.rows('lot'), date, null);
+    final dish = menu.dishes.single;
+    await db.save(
+      'meal',
+      {...m, 'takes': dish.takes},
+      epoch: epoch,
+      today: date,
+      action: 'cook',
+    );
+    expect(db.tables, isEmpty);
+    await expectLater(db.load(), throwsStateError);
+    expect(db.tables, isEmpty);
+    await expectLater(db.save('meal', m), throwsFormatException);
+    await t.pumpWidget(
+      MaterialApp(home: Scaffold(body: Catalog(db, null, 'lot'))),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('30 г'), findsNothing);
+    expect(find.text('Добавить партию'), findsNothing);
+    expect(find.textContaining('Запись сохранена'), findsOneWidget);
+    fail = false;
+    await t.tap(find.textContaining('Повторить чтение'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('10 г'), findsOneWidget);
+    expect(find.textContaining('Запись сохранена'), findsOneWidget);
+    expect(db.notice, contains('Данные сверены'));
+    await expectLater(
+      db.save('meal', m, epoch: epoch, today: date, action: 'cook'),
+      throwsFormatException,
+    );
+    await t.pumpWidget(
+      MaterialApp(home: Scaffold(body: Schedule(db, null, 0, false))),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('не повторяйте операцию'), findsOneWidget);
+    expect(find.text('Приготовлено'), findsOneWidget);
+    expect(find.text('Готовить'), findsNothing);
+    expect(writes, 1);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final buy in [true, false]) {
+    test('F7 lost response, read-only reconciliation buy=$buy', () async {
+      final original = meal('m', day);
+      final source = lot('stock', 100, day)..['rev'] = 1;
+      final purchase = movement(
+        {...fresh(), 'product': 'rice', 'unit': 'г'},
+        'Добавление',
+        scale,
+      );
+      final request = buy
+          ? purchase
+          : {
+              ...original,
+              'takes': [
+                {'id': 'stock', 'rev': 1, 'amount': 100 * scale},
+              ],
+            };
+      var writes = 0, profile = 0;
+      var mismatch = true;
+      String? sent;
+      final db = KitchenRepository(
+        'guest',
+        send: (g, r) async {
+          expect(g, 'guest');
+          final cmd = jsonDecode(r);
+          if (cmd['table'] == 'clock') {
+            return jsonEncode({'epoch': writes, 'profile': profile});
+          }
+          if (cmd['table'] == 'receipt') {
+            expect(cmd['scope'], g);
+            expect(cmd['body'], sent);
+            expect(cmd['token'], jsonDecode(sent!)['token']);
+            return jsonEncode({
+              'state': 'applied',
+              'token': cmd['token'],
+              'base': 0,
+            });
+          }
+          if (cmd['row'] != null) {
+            sent = r;
+            writes++;
+            throw PlatformException(code: 'io');
+          }
+          if (writes == 0) {
+            return jsonEncode([
+              if (cmd['table'] == 'meal') original,
+              if (!buy && cmd['table'] == 'lot') source,
+            ]);
+          }
+          if (cmd['table'] == 'movement') {
+            expect(cmd['lot'], purchase['id']);
+            return jsonEncode([
+              {
+                ...purchase['event'],
+                'lot': purchase['id'],
+                'rev': 1,
+                if (mismatch) 'operation': 'other',
+              },
+            ]);
+          }
+          return jsonEncode(switch (cmd['table']) {
+            'lot' => [
+              if (buy)
+                {...purchase, 'rev': 1}
+              else
+                {...source, 'rev': 2, 'remaining': 0},
+            ],
+            'meal' => [
+              if (!buy)
+                {
+                  ...original,
+                  'rev': mismatch ? 3 : 2,
+                  'status': 'cook',
+                  'receipt': [source],
+                },
+            ],
+            _ => [],
+          });
+        },
+      );
+      final epoch = await db.load(profileRevision: 0);
+      Future<RowData> confirm() => db.save(
+        buy ? 'lot' : 'meal',
+        request,
+        epoch: epoch,
+        today: day,
+        action: buy ? 'buy' : 'cook',
+      );
+      await expectLater(confirm(), throwsFormatException);
+      expect(db.notice, contains('неизвестен'));
+      await expectLater(db.load(), throwsFormatException);
+      expect(db.tables, isEmpty);
+      await expectLater(confirm(), throwsFormatException);
+      mismatch = false;
+      profile++;
+      await expectLater(db.load(profileRevision: 0), throwsFormatException);
+      expect(db.tables, isEmpty);
+      await db.load(profileRevision: 1);
+      expect(db.notice, contains('подтверждена'));
+      expect(db.rows('lot').single['remaining'], buy ? scale : 0);
+      await expectLater(confirm(), throwsFormatException);
+      await db.load(profileRevision: 1);
+      expect(db.notice, contains('подтверждена'));
+      expect(writes, 1);
+      final other = KitchenRepository(
+        'other',
+        send: (g, r) async {
+          expect(g, 'other');
+          return jsonDecode(r)['table'] == 'clock'
+              ? '{"epoch":0,"profile":0}'
+              : '[]';
+        },
+      );
+      await other.load();
+      expect(other.rows('lot'), isEmpty);
+      expect(other.notice, isEmpty);
+    });
+  }
+
+  for (final buy in [true, false]) {
+    for (final commit in [true, false]) {
+      test('F7 restart after reserve buy=$buy commit=$commit', () async {
+        var writes = 0, settled = 0;
+        var state = '';
+        String? token;
+        final m = meal('meal', day);
+        Future<String> transport(String guest, String request) async {
+          final cmd = jsonDecode(request);
+          expect(guest, 'g');
+          if (cmd['table'] == 'clock') {
+            return jsonEncode({
+              'epoch': state == 'applied' ? 1 : 0,
+              'profile': 0,
+              'last': {
+                'token': token ?? '',
+                if (token != null) ...{
+                  'state': state,
+                  'kind': buy ? 'buy' : 'cook',
+                  'base': 0,
+                },
+              },
+            });
+          }
+          if (cmd['table'] == 'settle') {
+            expect(cmd['scope'], guest);
+            expect(cmd['token'], token);
+            expect(state, 'pending');
+            settled++;
+            state = 'aborted';
+            return '{}';
+          }
+          if (cmd['row'] != null) {
+            expect(cmd['scope'], guest);
+            expect(cmd['previous'], '');
+            expect(cmd['base'], 0);
+            token = cmd['token'];
+            expect(token, isNotEmpty);
+            writes++;
+            state = commit ? 'applied' : 'pending';
+            throw PlatformException(code: 'io');
+          }
+          return jsonEncode([
+            if (cmd['table'] == 'lot' && buy && state == 'applied')
+              lot('new', 10, day),
+            if (cmd['table'] == 'meal' && !buy)
+              {
+                ...m,
+                if (state == 'applied') ...{'status': 'cook', 'rev': 2},
+              },
+          ]);
+        }
+
+        final first = KitchenRepository('g', send: transport);
+        final epoch = await first.load();
+        await expectLater(
+          first.save(
+            buy ? 'lot' : 'meal',
+            buy
+                ? movement(
+                    {...fresh(), 'product': 'rice', 'unit': 'г'},
+                    'Добавление',
+                    10 * scale,
+                  )
+                : m,
+            epoch: epoch,
+            action: buy ? 'buy' : 'cook',
+            today: day,
+          ),
+          throwsFormatException,
+        );
+        // Drop all Dart-side intent metadata by constructing a new repository.
+        final reopened = KitchenRepository('g', send: transport);
+        await reopened.load();
+        await reopened.load();
+        expect(reopened.notice, contains(commit ? 'подтверждена' : 'прервана'));
+        expect(reopened.notice, contains(buy ? 'Покупка' : 'Готовка'));
+        expect(reopened.notice, contains(token!));
+        if (buy) {
+          expect(reopened.rows('lot'), hasLength(commit ? 1 : 0));
+        } else {
+          final status = reopened.rows('meal').single['status'];
+          expect(status, commit ? 'cook' : 'plan');
+        }
+        expect(settled, commit ? 0 : 1);
+        expect(writes, 1);
+      });
+    }
+  }
+
+  test('F7 identical competing cook cannot prove our token', () async {
+    final m = meal('m', day);
+    String? body;
+    final db = KitchenRepository(
+      'g',
+      send: (g, r) async {
+        final cmd = jsonDecode(r);
+        if (cmd['table'] == 'clock') {
+          return jsonEncode({
+            'epoch': body == null ? 0 : 1,
+            'profile': 0,
+            if (body != null)
+              'last': {
+                'token': 'rival',
+                'state': 'applied',
+                'kind': 'cook',
+                'base': 0,
+              },
+          });
+        }
+        if (cmd['table'] == 'receipt') {
+          expect(cmd['body'], body);
+          expect(cmd['token'], isNot('rival'));
+          return jsonEncode({'token': cmd['token'], 'state': 'absent'});
+        }
+        if (cmd['row'] != null) {
+          body = r;
+          throw PlatformException(code: 'io');
+        }
+        return jsonEncode([
+          if (cmd['table'] == 'meal')
+            {
+              ...m,
+              if (body != null) ...{'rev': 2, 'status': 'cook'},
+            },
+        ]);
+      },
+    );
+    final epoch = await db.load();
+    await expectLater(
+      db.save('meal', m, epoch: epoch, today: day, action: 'cook'),
+      throwsFormatException,
+    );
+    await db.load();
+    expect(db.notice, contains('Эта операция не применена'));
+    expect(db.rows('meal').single['status'], 'cook');
+  });
+
+  test('F7 pre-write epoch cannot restore a saved snapshot', () async {
+    var epoch = 5;
+    final db = KitchenRepository(
+      'guest',
+      send: (g, r) async {
+        final cmd = jsonDecode(r);
+        if (cmd['table'] == 'clock') {
+          return jsonEncode({'epoch': epoch, 'profile': 1});
+        }
+        if (cmd['row'] != null) return jsonEncode(cmd['row']);
+        return '[]';
+      },
+    );
+    await db.load(profileRevision: 1);
+    await db.save('meal', meal('a', day), epoch: 5, today: day);
+    await expectLater(db.load(profileRevision: 1), throwsFormatException);
+    expect(db.tables, isEmpty);
+    epoch++;
+    expect(await db.load(profileRevision: 1), 6);
+    expect(db.unavailable, isFalse);
+  });
+
   test('Guest revision fence rejects torn reads and stale writes', () async {
     int epoch = 1;
     final db = KitchenRepository(

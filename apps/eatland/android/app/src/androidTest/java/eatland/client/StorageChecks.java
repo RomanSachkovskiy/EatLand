@@ -96,7 +96,7 @@ public final class StorageChecks extends Instrumentation {
                 } finally {
                     db.endTransaction();
                 }
-                require(db.getVersion() == 4);
+                require(db.getVersion() == 5);
                 try(Cursor c=db.rawQuery("SELECT data FROM setting",(String[]) null)) {
                     require(c.moveToFirst() && marker.equals(c.getString(0)));
                 }
@@ -132,13 +132,14 @@ public final class StorageChecks extends Instrumentation {
                     if(table.equals("lot")) require(records.getJSONObject(0).getLong("remaining")+records.getJSONObject(1).getLong("remaining")==500000);
                     if(table.equals("meal")) require(records.getJSONObject(0).getString("status").equals("cook"));
                 }
+                reopened(db,id);
                 cookingChecks(db,id);
-                db.setVersion(5);
+                db.setVersion(6);
                 try {
                     CipherStore.migrate(db, id, false);
                     throw new AssertionError();
                 } catch (MainActivity.Failure expected) {
-                    require("schema".equals(expected.code) && db.getVersion() == 5);
+                    require("schema".equals(expected.code) && db.getVersion() == 6);
                 }
             }
             scan(dir, marker);
@@ -222,7 +223,7 @@ public final class StorageChecks extends Instrumentation {
         try {
             save(db,id,"lot",saved);
             throw new AssertionError();
-        } catch(SQLiteException expected) { require(db.getVersion()==4); }
+        } catch(SQLiteException expected) { require(db.getVersion()==5); }
         plan(db,id,recipe,saved);
     }
 
@@ -242,6 +243,92 @@ public final class StorageChecks extends Instrumentation {
         } catch (MainActivity.Failure expected) { require("conflict".equals(expected.code)); }
     }
 
+    private static String reserve(SQLiteDatabase db,String guest,String request) throws Exception {
+        db.beginTransaction();
+        try {
+            String result=Kitchen.begin(db,guest,request,10);
+            db.setTransactionSuccessful();
+            return result;
+        } finally { db.endTransaction(); }
+    }
+
+    private static JSONObject head(SQLiteDatabase db,String guest) throws Exception {
+        return new JSONObject(reserve(db,guest,"{\"table\":\"clock\"}")).getJSONObject("last");
+    }
+
+    private static String bind(SQLiteDatabase db,String guest,JSONObject cmd) throws Exception {
+        return new JSONObject(cmd.toString()).put("scope",guest).put("token",UUID.randomUUID().toString())
+                .put("base",epoch(db,guest)).put("previous",head(db,guest).getString("token")).toString();
+    }
+
+    private static void rejected(SQLiteDatabase db,String guest,String body) throws Exception {
+        try {
+            reserve(db,guest,body);
+            throw new AssertionError();
+        } catch (MainActivity.Failure expected) { require("conflict".equals(expected.code)); }
+    }
+
+    private static String settle(SQLiteDatabase db,String guest,String body) throws Exception {
+        String token=new JSONObject(body).getString("token");
+        return reserve(db,guest,new JSONObject().put("table","settle").put("scope",guest)
+                .put("token",token).toString());
+    }
+
+    private static String replayed(SQLiteDatabase db,String guest,String body) throws Exception {
+        String before=state(db);
+        require(reserve(db,guest,body)==null);
+        String rival=new JSONObject(body).put("token",UUID.randomUUID().toString()).toString();
+        rejected(db,guest,rival);
+        rejected(db,guest,body);
+        JSONObject altered=new JSONObject(body);
+        altered.getJSONObject("row").put("rev",99);
+        rejected(db,guest,altered.toString());
+        try {
+            Kitchen.finish(db,guest,altered.toString(),10);
+            throw new AssertionError();
+        } catch (MainActivity.Failure expected) { require("conflict".equals(expected.code)); }
+        require(before.equals(state(db)));
+        String result=Kitchen.finish(db,guest,body,10);
+        String after=state(db);
+        require(!after.equals(before));
+        require(result.equals(reserve(db,guest,body)));
+        rejected(db,guest,rival);
+        rejected(db,guest,new JSONObject(body).put("edit",true).toString());
+        rejected(db,UUID.randomUUID().toString(),body);
+        require(after.equals(state(db)));
+        return result;
+    }
+
+    private String completed, interrupted;
+
+    private void reopened(SQLiteDatabase db,String guest) throws Exception {
+        String before=state(db);
+        require(head(db,guest).getString("state").equals("pending"));
+        require(new JSONObject(settle(db,guest,interrupted)).getString("state").equals("aborted"));
+        rejected(db,guest,interrupted);
+        try {
+            Kitchen.finish(db,guest,interrupted,10);
+            throw new AssertionError();
+        } catch (MainActivity.Failure expected) { require("conflict".equals(expected.code)); }
+        require(new JSONObject(reserve(db,guest,completed)).getString("status").equals("cook"));
+        JSONObject query=new JSONObject().put("table","receipt").put("scope",guest)
+                .put("token",new JSONObject(completed).getString("token")).put("body",completed);
+        require(new JSONObject(reserve(db,guest,query.toString())).getString("state").equals("applied"));
+        rejected(db,guest,query.put("body",interrupted).toString());
+        require(before.equals(state(db)));
+
+        // A newly authorized envelope still cannot reuse a cooked meal revision.
+        JSONObject stale=new JSONObject(completed).put("epoch",epoch(db,guest));
+        String retry=bind(db,guest,stale);
+        require(reserve(db,guest,retry)==null);
+        try {
+            Kitchen.finish(db,guest,retry,10);
+            throw new AssertionError();
+        } catch (MainActivity.Failure expected) { require("conflict".equals(expected.code)); }
+        settle(db,guest,retry);
+        require(before.equals(state(db)));
+    }
+
     private void plan(SQLiteDatabase db,String id,JSONObject recipe,JSONObject lot) throws Exception {
         String day = new java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).format(new java.util.Date());
         long epoch = new JSONObject(Kitchen.execute(db,id,"{\"table\":\"clock\"}",10)).getLong("epoch");
@@ -259,7 +346,8 @@ public final class StorageChecks extends Instrumentation {
         meal.put("takes",new JSONArray().put(take).put(take));
         conflict(db,id,cmd);
         meal.put("takes",new JSONArray().put(take));
-        require(submit(db,id,cmd).getString("status").equals("cook"));
+        completed=bind(db,id,cmd);
+        require(new JSONObject(replayed(db,id,completed)).getString("status").equals("cook"));
         conflict(db,id,cmd);
         cmd.put("epoch",epoch+2);
         conflict(db,id,cmd);
@@ -268,8 +356,26 @@ public final class StorageChecks extends Instrumentation {
                 .put("event",fresh().put("type","Добавление").put("delta",500000)
                 .put("operation",UUID.randomUUID().toString()));
         cmd.put("table","lot").put("purchase",true).put("row",bought);
-        submit(db,id,cmd);
+        String buy=bind(db,id,cmd);
+        String initial=state(db);
+        require(reserve(db,id,buy)==null);
+        db.execSQL("CREATE TRIGGER stop_receipt BEFORE UPDATE OF result ON kitchen_intent BEGIN SELECT RAISE(ABORT,'test'); END");
+        try {
+            Kitchen.finish(db,id,buy,10);
+            throw new AssertionError();
+        } catch (SQLiteException expected) {
+            require(initial.equals(state(db)) && head(db,id).getString("state").equals("pending"));
+        } finally { db.execSQL("DROP TRIGGER stop_receipt"); }
+        settle(db,id,buy);
+        rejected(db,id,buy);
+        replayed(db,id,bind(db,id,cmd));
         conflict(db,id,cmd);
+        // Close the encrypted file after reservation, before the second transaction.
+        JSONObject next=new JSONObject(cmd.toString()).put("epoch",epoch(db,id));
+        next.getJSONObject("row").put("id",UUID.randomUUID().toString()).put("event",
+                fresh().put("type","Добавление").put("delta",500000).put("operation",UUID.randomUUID().toString()));
+        interrupted=bind(db,id,next);
+        require(reserve(db,id,interrupted)==null);
         try(Cursor c=db.rawQuery("SELECT count(*),sum(delta) FROM movement",(String[]) null)) {
             require(c.moveToFirst() && c.getInt(0)==3 && c.getLong(1)==500000);
         }

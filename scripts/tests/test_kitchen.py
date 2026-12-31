@@ -65,6 +65,64 @@ class Schema(unittest.TestCase):
             self.assertEqual(db.execute("SELECT remaining,delta FROM lot JOIN movement ON lot.id=movement.lot").fetchone(), (10, 10))
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_v4_intent_migration_and_interrupted_receipt(self):
+        source = SOURCE.with_name("CipherStore.java").read_text()
+
+        def statements(version):
+            block = source.split(f"if (version == {version}) {{")[1].split(f"db.setVersion({version + 1})")[0]
+            return re.findall(r'db\.execSQL\("([^"]+)"', block)
+
+        db = self.db
+        for sql in statements(3):
+            db.execute(sql)
+        db.execute("PRAGMA user_version=4")
+        db.execute("INSERT INTO product VALUES('p','g',1,'rice','{}')")
+        db.execute("INSERT INTO lot VALUES('l','g',1,'p',10,null,'{}')")
+        db.execute("INSERT INTO movement VALUES('m','g','op','l',1,10,'{}')")
+        db.execute("INSERT INTO recipe VALUES('r','g',1,'v','{}')")
+        db.execute("INSERT INTO edition VALUES('v','r','old')")
+        db.execute("INSERT INTO meal VALUES('a','g',1,'v','planned')")
+        db.execute("INSERT INTO meal_history VALUES('a',1,'planned')")
+        db.commit()
+        original = list(db.iterdump())
+        ddl = statements(4)
+        self.assertEqual(len(ddl), 3)
+        for rollback in (True, False):
+            db.execute("BEGIN")
+            for sql in ddl:
+                db.execute(sql)
+            db.execute("PRAGMA user_version=5")
+            if rollback:
+                db.rollback()
+                self.assertEqual(list(db.iterdump()), original)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (4,))
+            else:
+                db.commit()
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (5,))
+        self.assertEqual(db.execute("SELECT payload,revision,epoch FROM guest").fetchone(), ("synthetic", 7, 0))
+        self.assertEqual(db.execute("SELECT data FROM meal_history").fetchone(), ("planned",))
+        self.assertEqual(db.execute("SELECT data FROM edition").fetchone(), ("old",))
+        self.assertEqual(db.execute("SELECT remaining,delta FROM lot JOIN movement ON lot.id=movement.lot").fetchone(), (10, 10))
+        insert = "INSERT INTO kitchen_intent(guest,token,kind,body,base,state) VALUES(?,?,'cook','fixture',0,'pending')"
+        db.execute(insert, ("g", "one"))
+        db.commit()
+        with self.assertRaises(sqlite3.IntegrityError), db:
+            db.execute(insert, ("g", "two"))
+        with self.assertRaises(sqlite3.IntegrityError), db:
+            db.execute(insert, ("foreign", "one"))
+        with self.assertRaises(sqlite3.IntegrityError), db:
+            db.execute("UPDATE lot SET remaining=0 WHERE id='l'")
+            db.execute("UPDATE guest SET epoch=epoch+1")
+            db.execute("UPDATE kitchen_intent SET state='applied' WHERE token='one'")
+        self.assertEqual(db.execute("SELECT remaining FROM lot").fetchone(), (10,))
+        self.assertEqual(db.execute("SELECT epoch FROM guest").fetchone(), (0,))
+        self.assertEqual(db.execute("SELECT state,result FROM kitchen_intent").fetchone(), ("pending", None))
+        db.execute("UPDATE kitchen_intent SET state='aborted'")
+        db.commit()
+        with self.assertRaises(sqlite3.IntegrityError), db:
+            db.execute(insert, ("g", "one"))
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_history_and_scope(self):
         db = self.db
         with self.assertRaises(sqlite3.IntegrityError):

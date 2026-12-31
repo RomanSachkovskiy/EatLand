@@ -116,6 +116,10 @@ class Need {
       reasons.contains('неизвестен срок') ||
       reasons.contains('нет коэффициента');
   int excluded = 0;
+  // A separate physical quantity, accumulated once per dish in Menu.
+  Q purchase = Q(0);
+  bool conservative = false;
+  bool get exceedsLot => purchase.compareTo(quantity(maxRaw)) > 0;
   Q get deficit => required - used;
   String get summary =>
       '$name · ${optional ? "по желанию · " : ""}нужно ${required.show()} $unit, есть ${available.show()} $unit'
@@ -138,9 +142,11 @@ class Estimate {
       .length;
   bool get incomplete =>
       needs.any((n) => !n.optional && n.uncertain && n.deficit.positive);
-  bool blocked = false;
+  bool blocked = false, optionalRisk = false;
   String get status => blocked
       ? 'Ограничения профиля'
+      : optionalRisk
+      ? 'Проверьте ингредиенты по желанию'
       : incomplete
       ? 'Недостаточно данных'
       : shortCount == 0
@@ -167,11 +173,20 @@ Estimate calculate(
       .toSet();
   final excluded =
       profile?.preferences[Preference.exclusions]?.map(norm).toSet() ?? {};
-  void checkRestrictions(RowData facts) {
+  void checkRestrictions(RowData facts, bool optional) {
+    void restrict() {
+      if (optional) {
+        result.optionalRisk = true;
+      } else {
+        result.blocked = true;
+      }
+    }
+
     final String name = facts['name'];
+    final label = optional ? '$name (по желанию)' : name;
     if (facts['deleted'] == true) {
-      result.blocked = true;
-      result.warnings.add('$name · продукт удалён, обновите рецепт');
+      restrict();
+      result.warnings.add('$label · продукт удалён, обновите рецепт');
     }
     final allergens = (facts['allergens'] as String? ?? '')
         .split(',')
@@ -180,14 +195,14 @@ Estimate calculate(
         .toSet();
     if (excluded.contains(norm(name)) ||
         allergies != null && allergens.intersection(allergies).isNotEmpty) {
-      result.blocked = true;
-      result.warnings.add('$name · ограничение профиля');
+      restrict();
+      result.warnings.add('$label · ограничение профиля');
     }
     if (facts['known'] != true || allergies == null) {
-      result.warnings.add('$name · состав или ограничения не подтверждены');
+      result.warnings.add('$label · состав или ограничения не подтверждены');
       if (facts['known'] != true &&
           ((allergies?.isNotEmpty ?? false) || excluded.isNotEmpty))
-        result.blocked = true;
+        restrict();
     }
   }
 
@@ -197,9 +212,10 @@ Estimate calculate(
     final RowData facts = item['facts'];
     final String unit = item['unit'], name = facts['name'];
     final amount = quantity(item['amount']) * ratio;
-    checkRestrictions(facts);
+    final optional = item['optional'] == true;
+    checkRestrictions(facts, optional);
     final product = current[facts['id']];
-    if (product != null) checkRestrictions(product);
+    if (product != null) checkRestrictions(product, optional);
     final basis = convert(amount, unit, facts['base'], facts);
     for (final key in nutrients) {
       if (basis == null || facts[key] == null) {
@@ -211,7 +227,6 @@ Estimate calculate(
             basis * quantity(facts[key]) / quantity(facts['basis']);
       }
     }
-    final optional = item['optional'] == true;
     final group = result.needs
         .where(
           (n) =>
