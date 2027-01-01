@@ -1,4 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:eatland/offline/channel.dart';
+import 'package:eatland/offline/planning.dart';
+import 'package:eatland/offline/schedule.dart';
 import 'package:eatland/offline/home.dart';
 import 'package:eatland/offline/profile.dart';
 import 'package:eatland/offline/repository.dart';
@@ -58,6 +63,159 @@ class CountingBackend implements BackendProbe {
 }
 
 void main() {
+  testWidgets('empty sections, retry and Back keep the selected date', (
+    t,
+  ) async {
+    final backend = CountingBackend();
+    final db = MemoryDatabase();
+    await db.open(create: true);
+    var broken = false;
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(AndroidDatabase.channel, (call) async {
+      expect(call.method, 'kitchen');
+      expect(call.arguments['guest'], db.row!.guest);
+      final cmd = jsonDecode(call.arguments['request']);
+      expect(cmd['row'], isNull);
+      if (broken) throw PlatformException(code: 'io');
+      return cmd['table'] == 'clock' ? '{"epoch":0,"profile":0}' : '[]';
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(AndroidDatabase.channel, null);
+    });
+    await t.pumpWidget(
+      OfflineApp(repository: LocalRepository(db), backend: backend),
+    );
+    await t.pumpAndSettle();
+
+    Future<void> tap(Finder target) async {
+      await t.ensureVisible(target);
+      await t.pumpAndSettle();
+      await t.tap(target);
+      await t.pumpAndSettle();
+    }
+
+    Future<void> visit(String label) async {
+      await tap(find.byTooltip('Разделы'));
+      await tap(find.text(label));
+    }
+
+    Future<void> back() async {
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+    }
+
+    await visit('Каталог');
+    expect(find.text('Встроенный каталог'), findsOneWidget);
+    await tap(find.text('К личным рецептам'));
+    expect(find.textContaining('Личных рецептов'), findsOneWidget);
+    await tap(find.text('Холодильник'));
+    expect(find.textContaining('Холодильник пуст'), findsOneWidget);
+    expect(find.text('Добавить партию'), findsOneWidget);
+    broken = true;
+    await tap(find.byTooltip('Обновить'));
+    expect(find.text('Добавить партию'), findsNothing);
+    expect(find.textContaining('Холодильник пуст'), findsNothing);
+    broken = false;
+    await tap(find.text('Данные недоступны. Повторить'));
+    await tap(find.byType(BackButton));
+    expect(find.text('Создать рецепт'), findsOneWidget);
+    await back();
+    expect(find.text('Встроенный каталог'), findsOneWidget);
+    await visit('Покупки');
+    final tomorrow = shift(localDay(), 1);
+    await tap(find.byTooltip('Следующий день'));
+    await tap(find.text('Только текущий день'));
+    await tap(find.text('Перейти к плану'));
+    expect(find.text(tomorrow), findsOneWidget);
+    await tap(find.text('Создать рецепт'));
+    expect(find.text('Рецепт'), findsOneWidget);
+    await back();
+    expect(find.text(tomorrow), findsOneWidget);
+    await back();
+    expect(find.text('Дни готовки: $tomorrow'), findsOneWidget);
+    expect(backend.calls, 0);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Back during plan read restores the selected shopping days', (
+    t,
+  ) async {
+    final backend = CountingBackend();
+    final db = MemoryDatabase();
+    await db.open(create: true);
+    final gate = Completer<void>();
+    var clocks = 0;
+    var delayNext = false;
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(AndroidDatabase.channel, (call) async {
+      expect(call.method, 'kitchen');
+      expect(call.arguments['guest'], db.row!.guest);
+      final cmd = jsonDecode(call.arguments['request']);
+      expect(cmd['row'], isNull);
+      if (cmd['table'] != 'clock') return '[]';
+      clocks++;
+      if (delayNext) {
+        delayNext = false;
+        await gate.future;
+      }
+      return '{"epoch":0,"profile":0}';
+    });
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+      messenger.setMockMethodCallHandler(AndroidDatabase.channel, null);
+    });
+    await t.pumpWidget(
+      OfflineApp(repository: LocalRepository(db), backend: backend),
+    );
+    await t.pumpAndSettle();
+
+    Future<void> tap(Finder target) async {
+      await t.ensureVisible(target);
+      await t.pumpAndSettle();
+      await t.tap(target);
+      await t.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip('Разделы'));
+    await tap(find.text('Покупки'));
+    await tap(find.byTooltip('Следующая неделя'));
+    await tap(find.text('Только текущий день'));
+    final dates = t.widget<Schedule>(find.byType(Schedule)).dates!;
+    final first = dates.day;
+    final monday = shift(first, 1 - DateTime.parse(first).weekday);
+    final others = [
+      for (var i = 0; i < 7; i++)
+        if (shift(monday, i) != first) shift(monday, i),
+    ];
+    await tap(find.byTooltip(others.first));
+    await tap(find.byTooltip(others.last));
+    await tap(find.byTooltip(others.last));
+    final chosen = [first, others.first]..sort();
+    expect(dates.selected, unorderedEquals(chosen));
+    expect(dates.day, others.last);
+    final before = clocks;
+    delayNext = true;
+    await tap(find.text('Перейти к плану'));
+    expect(clocks, before + 1);
+    expect(find.text('Обновляем план…'), findsOneWidget);
+    expect(t.widget<Schedule>(find.byType(Schedule)).dates!.day, chosen.first);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(t.widget<Schedule>(find.byType(Schedule)).shopping, isTrue);
+    expect(find.text('Обновляем план…'), findsOneWidget);
+    expect(clocks, before + 1);
+    gate.complete();
+    await t.pumpAndSettle();
+    expect(clocks, before + 4);
+    expect(find.text('Повторить чтение'), findsNothing);
+    expect(find.text(others.last), findsOneWidget);
+    expect(find.text('Дни готовки: ${chosen.join(", ")}'), findsOneWidget);
+    expect(find.text('Перейти к плану'), findsOneWidget);
+    expect(backend.calls, 0);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
   test('unknown, none and zero remain distinct across a restart', () async {
     final db = MemoryDatabase();
     final repository = LocalRepository(db);

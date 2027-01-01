@@ -24,7 +24,18 @@ const statuses = [
 ];
 
 class Catalog extends StatefulWidget {
-  const Catalog(this.db, this.profile, this.section, {super.key});
+  const Catalog(
+    this.db,
+    this.profile,
+    this.section, {
+    this.revision,
+    this.restore,
+    this.openSection,
+    super.key,
+  });
+  final int? revision;
+  final VoidCallback? restore;
+  final ValueChanged<String>? openSection;
   final KitchenRepository db;
   final Profile? profile;
   final String section;
@@ -42,6 +53,9 @@ class _CatalogState extends State<Catalog> {
       equipment = '';
   bool starred = false, preferences = false, loading = true, failed = false;
   int? minutes, portions;
+  int reset = 0;
+  String problem = '';
+  bool stale = false;
   Timer? clock;
   String today = dateKey(DateTime.now());
   @override
@@ -64,10 +78,14 @@ class _CatalogState extends State<Catalog> {
     setState(() {
       loading = true;
       failed = false;
+      stale = false;
+      problem = '';
     });
     try {
-      await db.load();
-    } catch (_) {
+      await db.load(profileRevision: widget.revision);
+    } catch (e) {
+      stale = e is StaleProfile;
+      if (e is FormatException) problem = e.message;
       failed = true;
     }
     if (mounted) setState(() => loading = false);
@@ -84,6 +102,7 @@ class _CatalogState extends State<Catalog> {
   }
 
   void switchTo(String kind) => setState(() {
+    reset++;
     table = kind;
     query = category = equipment = '';
     sort = 'По названию';
@@ -154,15 +173,24 @@ class _CatalogState extends State<Catalog> {
   Widget build(BuildContext context) {
     if (loading) return const Center(child: CircularProgressIndicator());
     if (failed || db.unavailable)
-      return Center(
-        child: FilledButton(
-          onPressed: load,
-          child: Text(
-            db.notice.isEmpty
-                ? 'Данные недоступны. Повторить'
-                : '${db.notice} Повторить чтение',
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              problem.isEmpty ? 'Не удалось сверить данные.' : problem,
+            ),
           ),
-        ),
+          FilledButton(
+            onPressed: stale ? widget.restore ?? load : load,
+            child: Text(
+              db.notice.isEmpty
+                  ? 'Данные недоступны. Повторить'
+                  : '${db.notice} Повторить чтение',
+            ),
+          ),
+        ],
       );
     final recipes = table == 'recipe', stock = table == 'lot';
     final products = db.products;
@@ -235,12 +263,37 @@ class _CatalogState extends State<Catalog> {
       _ => stock ? norm(name(r)) : r['normalized'],
     };
     rows.sort((a, b) => order(a).compareTo(order(b)));
+    final filtered =
+        query.isNotEmpty ||
+        filter != 'Все' ||
+        category.isNotEmpty ||
+        equipment.isNotEmpty ||
+        starred ||
+        preferences ||
+        minutes != null ||
+        portions != null;
+    String emptyMessage() {
+      if (filtered) return 'Ничего не найдено. Измените условия поиска.';
+      if (db.rows(table).any((r) => r['deleted'] != true)) {
+        return 'Активных записей нет. Проверьте архив в фильтрах.';
+      }
+      if (stock) {
+        return 'Холодильник пуст. Добавьте партию и выберите '
+            'или создайте продукт в форме.';
+      }
+      if (recipes) {
+        return 'Личных рецептов пока нет. Создайте рецепт '
+            'с ингредиентами для плана питания.';
+      }
+      return 'Продуктов пока нет. Создайте первый продукт.';
+    }
+
     final color = stock ? const Color(0xff006963) : const Color(0xff225634);
     return Column(
       children: [
         Expanded(
           child: ListView.builder(
-            key: ValueKey(table),
+            key: ValueKey((table, reset)),
             padding: const EdgeInsets.all(16),
             itemCount: rows.length + 1,
             itemBuilder: (context, index) {
@@ -265,7 +318,8 @@ class _CatalogState extends State<Catalog> {
                         for (final k in sections.keys)
                           if (k != table)
                             TextButton(
-                              onPressed: () => switchTo(k),
+                              onPressed: () =>
+                                  (widget.openSection ?? switchTo)(k),
                               child: Text(sections[k]!),
                             ),
                       ],
@@ -287,6 +341,13 @@ class _CatalogState extends State<Catalog> {
                         child: Text('Предупреждать за ${db.threshold} дн.'),
                       ),
                     ],
+                    if (rows.isEmpty)
+                      Semantics(liveRegion: true, child: Text(emptyMessage())),
+                    if (rows.isEmpty && filtered)
+                      TextButton(
+                        onPressed: () => switchTo(table),
+                        child: const Text('Сбросить поиск и фильтры'),
+                      ),
                     search('Поиск', (s) => query = s),
                     if (recipes)
                       Wrap(
@@ -357,15 +418,6 @@ class _CatalogState extends State<Catalog> {
                         ],
                       ],
                     ),
-                    if (rows.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: Text(
-                          db.rows(table).isEmpty
-                              ? 'Здесь пока пусто. Добавьте первую запись.'
-                              : 'Ничего не найдено. Измените условия поиска.',
-                        ),
-                      ),
                   ],
                 );
               final row = rows[index - 1];

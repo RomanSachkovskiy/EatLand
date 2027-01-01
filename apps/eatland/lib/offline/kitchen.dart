@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -19,6 +20,10 @@ class _Write {
   _Write(this.table, this.row, this.action, this.token, this.body);
   final String table, action, token, body;
   final RowData row;
+}
+
+class StaleProfile extends FormatException {
+  const StaleProfile() : super('Профиль изменён. Откройте данные заново.');
 }
 
 class KitchenRepository {
@@ -51,6 +56,7 @@ class KitchenRepository {
     for (final p in rows('product')) p['id']: p,
   };
 
+  Completer<void>? _reading;
   bool _busy = false;
   bool _invalid = false;
   int? _epoch, _profile;
@@ -70,12 +76,21 @@ class KitchenRepository {
   }
 
   Future<int> load({int? profileRevision}) async {
+    // Back can mount a new section before the old read finishes. Wait for
+    // reads only, then obtain a fresh snapshot with the caller's own fence.
+    while (_reading != null) {
+      await _reading!.future;
+    }
     if (_busy) throw const FormatException('Идёт сверка данных.');
+    final reading = Completer<void>();
+    _reading = reading;
     _busy = true;
     try {
       return await _refresh(profileRevision);
     } finally {
       _busy = false;
+      _reading = null;
+      reading.complete();
     }
   }
 
@@ -133,9 +148,7 @@ class KitchenRepository {
       throw const FormatException('Снимок устарел. Повторите чтение.');
     }
     if (profileRevision != null && profile != profileRevision) {
-      throw const FormatException(
-        'Профиль изменён. Откройте приложение заново.',
-      );
+      throw const StaleProfile();
     }
     final snapshot = <String, List<RowData>>{};
     for (final table in ['product', 'lot', 'recipe', 'setting', 'meal']) {

@@ -478,6 +478,17 @@ public final class StorageChecks extends Instrumentation {
         save(db,guest,"product",changed.put("allergens",""));
         cmd.put("epoch",epoch(db,guest));
         cmd.getJSONObject("row").put("takes",new JSONArray().put(first).put(second).put(third));
+        // Abort immediately after the first physical withdrawal.
+        String untouched = state(db);
+        db.execSQL("CREATE TRIGGER stop_first AFTER UPDATE OF remaining ON lot "
+                + "WHEN NEW.remaining < OLD.remaining BEGIN SELECT RAISE(ABORT,'first'); END");
+        try {
+            submit(db,guest,cmd);
+            throw new AssertionError();
+        } catch (SQLiteException expected) {
+            require(expected.getMessage().contains("first"));
+            require(untouched.equals(state(db)));
+        } finally { db.execSQL("DROP TRIGGER stop_first"); }
         // Fail late, after all three stock writes, movements and the meal update.
         db.execSQL("CREATE TRIGGER test_rollback BEFORE INSERT ON meal_history BEGIN SELECT RAISE(ABORT,'test'); END");
         String before = state(db);

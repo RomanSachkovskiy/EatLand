@@ -176,14 +176,27 @@ class _DraftState extends State<_Draft> {
   }
 }
 
+/// Keep calendar selection, never a data snapshot, in the navigation history.
+class ScheduleDates {
+  ScheduleDates([String? initial]) : day = initial ?? localDay();
+  String day;
+  late final selected = {day};
+}
+
 class Schedule extends StatefulWidget {
   const Schedule(
     this.db,
     this.profile,
     this.revision,
     this.shopping, {
+    this.dates,
+    this.restore,
+    this.openPlan,
     super.key,
   });
+  final ScheduleDates? dates;
+  final VoidCallback? restore;
+  final ValueChanged<String>? openPlan;
   final KitchenRepository db;
   final Profile? profile;
   final int revision;
@@ -195,8 +208,11 @@ class Schedule extends StatefulWidget {
 class _ScheduleState extends State<Schedule> {
   KitchenRepository get db => widget.db;
   String today = localDay();
-  late String day = today;
-  late final selected = {day};
+  late final dates = widget.dates ?? ScheduleDates();
+  String get day => dates.day;
+  set day(String value) => dates.day = value;
+  Set<String> get selected => dates.selected;
+  bool stale = false;
   int? epoch;
   String error = '';
   bool busy = false;
@@ -221,6 +237,7 @@ class _ScheduleState extends State<Schedule> {
     setState(() {
       busy = true;
       error = '';
+      stale = false;
     });
     try {
       await task();
@@ -240,6 +257,7 @@ class _ScheduleState extends State<Schedule> {
       }
     } catch (e) {
       epoch = null;
+      stale = e is StaleProfile;
       final cause = e is FormatException
           ? e.message
           : 'Не удалось загрузить данные';
@@ -249,6 +267,9 @@ class _ScheduleState extends State<Schedule> {
   }
 
   Future<void> write(RowData row, [String action = 'plan']) async {
+    if (today != localDay()) {
+      throw const FormatException('Дата изменилась.');
+    }
     await db.save(
       action == 'buy' ? 'lot' : 'meal',
       row,
@@ -264,12 +285,14 @@ class _ScheduleState extends State<Schedule> {
       final choices = db
           .rows('recipe')
           .where((r) => r['archived'] != true && r['deleted'] != true);
+      if (choices.isEmpty) {
+        await editRow(context, db, 'recipe');
+        return;
+      }
       recipe = await showDialog<RowData>(
         context: context,
         builder: (c) => SimpleDialog(
-          title: Text(
-            choices.isEmpty ? 'Сначала создайте рецепт' : 'Выберите рецепт',
-          ),
+          title: const Text('Выберите рецепт'),
           children: [
             for (final r in choices)
               SimpleDialogOption(
@@ -365,7 +388,11 @@ class _ScheduleState extends State<Schedule> {
                 children: [
                   FilledButton(
                     onPressed: () => run(() => cook(d)),
-                    child: const Text('Готовить'),
+                    child: Text(
+                      'Готовить',
+                      semanticsLabel:
+                          'Готовить\n${m["slot"]} · ${m["recipe"]["name"]}',
+                    ),
                   ),
                   TextButton(
                     onPressed: () => run(() => edit(m)),
@@ -424,12 +451,7 @@ class _ScheduleState extends State<Schedule> {
             ),
           ],
         ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [for (int i = 0; i < 7; i++) chip(shift(monday, i), i)],
-          ),
-        ),
+        Wrap(children: [for (int i = 0; i < 7; i++) chip(shift(monday, i), i)]),
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
@@ -456,7 +478,10 @@ class _ScheduleState extends State<Schedule> {
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: FilterChip(
         tooltip: value,
-        label: Text('${labels[i]} ${value.substring(8)}'),
+        label: Text(
+          '${labels[i]} ${value.substring(8)}',
+          semanticsLabel: '${labels[i]}, $value',
+        ),
         selected: widget.shopping ? selected.contains(value) : value == day,
         onSelected: (on) => setState(() {
           day = value;
@@ -484,8 +509,22 @@ class _ScheduleState extends State<Schedule> {
     for (final w in menu.totals.warnings) Text(w),
     if (selected.isEmpty)
       const Text('Выберите дни в календаре')
-    else if (menu.shopping.isEmpty && menu.restricted.isEmpty)
-      const Text('Нет запланированных блюд')
+    else if (menu.dishes.isEmpty) ...[
+      const Text('Нет запланированных блюд'),
+      const Text('Добавьте блюдо в план, чтобы рассчитать покупки.'),
+      if (widget.openPlan != null)
+        FilledButton(
+          onPressed: () => widget.openPlan!(
+            selected.contains(day) ? day : (selected.toList()..sort()).first,
+          ),
+          child: const Text('Перейти к плану'),
+        ),
+    ] else if (menu.shopping.isEmpty && menu.restricted.isEmpty)
+      Text(
+        menu.dishes.every((d) => d.row['status'] == 'cook')
+            ? 'Все блюда приготовлены. Покупки не нужны.'
+            : 'Нет обязательных покупок. Проверьте состав блюд в плане.',
+      )
     else if (menu.shopping.isNotEmpty &&
         !menu.shopping.any((n) => n.deficit.positive))
       const Text('Покупки не нужны'),
@@ -525,7 +564,10 @@ class _ScheduleState extends State<Schedule> {
                     final row = await draft(context, day, need: n);
                     if (row != null) await write(row, 'buy');
                   }),
-                  child: const Text('Внести покупку'),
+                  child: Text(
+                    'Внести покупку',
+                    semanticsLabel: 'Внести покупку\n${n.summary}',
+                  ),
                 ),
             ],
           ),
@@ -544,12 +586,21 @@ class _ScheduleState extends State<Schedule> {
   Widget build(BuildContext context) {
     if (busy) return const Center(child: Text('Обновляем план…'));
     if (epoch == null || db.unavailable)
-      return Center(
-        child: TextButton(
-          onPressed: () => run(() async {}),
-          child: Text('$error · Повторить чтение'),
-        ),
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Semantics(liveRegion: true, child: Text(error)),
+          FilledButton(
+            onPressed: stale && widget.restore != null
+                ? widget.restore
+                : () => run(() async {}),
+            child: const Text('Повторить чтение'),
+          ),
+        ],
       );
+    final hasRecipes = db
+        .rows('recipe')
+        .any((r) => r['archived'] != true && r['deleted'] != true);
     final menu = Menu(
       db
           .rows('meal')
@@ -575,10 +626,15 @@ class _ScheduleState extends State<Schedule> {
         if (widget.shopping)
           ...shopping(menu)
         else ...[
+          if (!hasRecipes)
+            const Text(
+              'Для нового блюда нужен личный рецепт. '
+              'После сохранения вернитесь к выбранной дате.',
+            ),
           FilledButton.icon(
             onPressed: () => run(() => edit()),
             icon: const Icon(Icons.add),
-            label: const Text('Добавить блюдо'),
+            label: Text(hasRecipes ? 'Добавить блюдо' : 'Создать рецепт'),
           ),
           if (menu.dishes.isEmpty)
             const Text('На этот день блюд пока нет')

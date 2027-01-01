@@ -57,6 +57,81 @@ class Store {
 }
 
 void main() {
+  test('F7 failed second page hides all rows until a coherent retry', () async {
+    var fail = false;
+    var revision = 0;
+    final offsets = <int>[];
+    final db = KitchenRepository(
+      'synthetic',
+      send: (guest, request) async {
+        final cmd = jsonDecode(request);
+        expect(cmd['row'], isNull);
+        if (cmd['table'] == 'clock') {
+          return jsonEncode({
+            'epoch': 1,
+            'profile': revision,
+            'last': {
+              'token': 'one',
+              'kind': 'buy',
+              'base': 0,
+              'state': 'applied',
+            },
+          });
+        }
+        if (cmd['table'] != 'lot') return '[]';
+        final int offset = cmd['offset'];
+        offsets.add(offset);
+        if (fail && offset == 64) throw StateError('synthetic IO');
+        return jsonEncode([
+          for (var i = offset; i < offset + 64 && i < 65; i++)
+            lot('lot-$i', 1, day),
+        ]);
+      },
+    );
+    await db.load(profileRevision: 0);
+    expect(db.rows('lot'), hasLength(65));
+    fail = true;
+    await expectLater(db.load(profileRevision: 0), throwsStateError);
+    expect(db.tables, isEmpty);
+    expect(db.unavailable, isTrue);
+    await expectLater(db.save('product', {}), throwsFormatException);
+    fail = false;
+    revision++;
+    await expectLater(
+      db.load(profileRevision: 0),
+      throwsA(isA<StaleProfile>()),
+    );
+    expect(db.tables, isEmpty);
+    await db.load(profileRevision: 1);
+    expect(db.rows('lot').last['id'], 'lot-64');
+    expect(db.notice, contains('Покупка подтверждена'));
+    expect(offsets, [0, 64, 0, 64, 0, 64]);
+  });
+
+  testWidgets('stale profile is not an empty fridge', (t) async {
+    var restored = false;
+    final db = KitchenRepository('synthetic', send: Store().call);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Catalog(
+            db,
+            null,
+            'lot',
+            revision: 1,
+            restore: () => restored = true,
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('Профиль изменён'), findsOneWidget);
+    expect(find.text('Добавить партию'), findsNothing);
+    await t.tap(find.text('Данные недоступны. Повторить'));
+    expect(restored, isTrue);
+    await t.pumpWidget(const SizedBox());
+  });
+
   test('F1 current and edition restrictions are cumulative', () {
     final profile = Profile(
       preferences: {
@@ -124,6 +199,11 @@ void main() {
     await t.tap(find.text('Всё есть'));
     await t.pumpAndSettle();
     expect(find.text('Каша'), findsNothing);
+    expect(find.textContaining('Ничего не найдено'), findsOneWidget);
+    await t.tap(find.text('Сбросить поиск и фильтры'));
+    await t.pumpAndSettle();
+    expect(find.text('Каша'), findsOneWidget);
+    expect(find.textContaining('Ограничения профиля'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 

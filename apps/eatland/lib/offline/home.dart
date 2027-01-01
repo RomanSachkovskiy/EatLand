@@ -1,3 +1,4 @@
+import 'builtin.dart';
 import 'schedule.dart';
 import 'catalog.dart';
 import 'kitchen.dart';
@@ -51,6 +52,7 @@ class _ShellState extends State<_Shell> {
     ('Покупки', Icons.shopping_cart_outlined),
     ('Профиль', Icons.person_outline),
     ('Продукты', Icons.eco_outlined),
+    ('Каталог', Icons.library_books_outlined),
   ];
 
   Snapshot? guest;
@@ -58,6 +60,40 @@ class _ShellState extends State<_Shell> {
   StorageFailure? failure;
   bool busy = true;
   int page = 0;
+  var dates = ScheduleDates();
+  final history = <LocalHistoryEntry>[];
+
+  void navigate(int next, {String? day}) {
+    if (busy || next == page) return;
+    final previous = page;
+    final saved = dates;
+    final entry = LocalHistoryEntry(
+      onRemove: () {
+        if (!mounted || history.isEmpty) return;
+        setState(() {
+          history.removeLast();
+          page = previous;
+          dates = saved;
+        });
+      },
+    );
+    ModalRoute.of(context)!.addLocalHistoryEntry(entry);
+    setState(() {
+      history.add(entry);
+      page = next;
+      dates = ScheduleDates(day);
+    });
+  }
+
+  void clearHistory() {
+    final entries = history.toList();
+    history.clear();
+    for (final entry in entries.reversed) {
+      entry.remove();
+    }
+    dates = ScheduleDates();
+  }
+
   bool limitedGuest = false;
   bool probing = false;
   BackendState? status;
@@ -76,8 +112,14 @@ class _ShellState extends State<_Shell> {
           : await widget.repository.restore();
       if (mounted) {
         setState(() {
+          if (result?.guest != guest?.guest) {
+            if (guest != null) {
+              clearHistory();
+              page = 0;
+            }
+            kitchen = result == null ? null : KitchenRepository(result.guest);
+          }
           guest = result;
-          kitchen = result == null ? null : KitchenRepository(result.guest);
           failure = null;
           limitedGuest = false;
         });
@@ -131,6 +173,7 @@ class _ShellState extends State<_Shell> {
       await widget.repository.reset(guest?.guest, confirmed: true);
       if (!mounted) return;
       setState(() {
+        clearHistory();
         guest = null;
         kitchen = null;
         failure = null;
@@ -169,12 +212,17 @@ class _ShellState extends State<_Shell> {
         child: CircularProgressIndicator(semanticsLabel: 'Открываем данные'),
       );
     }
+    if (page == 7) return BuiltInCatalog(() => navigate(2));
     if (guest != null && failure == null && [2, 3, 6].contains(page)) {
       return Catalog(
         kitchen!,
         guest!.profile,
         const {2: "recipe", 3: "lot", 6: "product"}[page]!,
-        key: ValueKey(page),
+        revision: guest!.revision,
+        restore: () => _load(false),
+        openSection: (kind) =>
+            navigate(const {'recipe': 2, 'lot': 3, 'product': 6}[kind]!),
+        key: ValueKey((page, guest!.guest, guest!.revision)),
       );
     }
     if (guest != null && failure == null && (page == 1 || page == 4)) {
@@ -183,7 +231,10 @@ class _ShellState extends State<_Shell> {
         guest!.profile,
         guest!.revision,
         page == 4,
-        key: ValueKey(page),
+        dates: dates,
+        restore: () => _load(false),
+        openPlan: (day) => navigate(1, day: day),
+        key: ValueKey((page, guest!.guest, guest!.revision)),
       );
     }
     if ([1, 2, 3, 4, 6].contains(page)) {
@@ -195,8 +246,18 @@ class _ShellState extends State<_Shell> {
                   onPressed: () => _load(true),
                   child: const Text('Продолжить как гость'),
                 )
-              : const Text(
-                  'Раздел пока недоступен. Проверьте защищённое хранилище на главной.',
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Раздел пока недоступен.'),
+                      Text(storageMessage(failure!)),
+                      OutlinedButton(
+                        onPressed: () => _load(false),
+                        child: const Text('Повторить открытие'),
+                      ),
+                    ],
+                  ),
                 ),
         ),
       );
@@ -232,11 +293,10 @@ class _ShellState extends State<_Shell> {
             ),
           if (limitedGuest) const Text('Гость · только просмотр'),
           Text(storageMessage(failure!)),
-          if (failure != StorageFailure.unavailable)
-            OutlinedButton(
-              onPressed: () => _load(false),
-              child: const Text('Повторить открытие'),
-            ),
+          OutlinedButton(
+            onPressed: () => _load(false),
+            child: const Text('Повторить открытие'),
+          ),
         ] else if (guest == null)
           FilledButton(
             onPressed: () => _load(true),
@@ -293,6 +353,10 @@ class _ShellState extends State<_Shell> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('EatLand'),
+      actions: [
+        if (history.isNotEmpty)
+          BackButton(onPressed: () => Navigator.maybePop(context)),
+      ],
       leading: Builder(
         builder: (context) => IconButton(
           tooltip: 'Разделы',
@@ -315,7 +379,7 @@ class _ShellState extends State<_Shell> {
                 title: Text(item.$1),
                 onTap: () {
                   Navigator.pop(context);
-                  setState(() => page = index);
+                  navigate(index);
                 },
               ),
           ],

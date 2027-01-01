@@ -1,6 +1,7 @@
 """Host SQL semantics using the actual schema. Does not verify encryption."""
 import re
 import sqlite3
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -122,6 +123,58 @@ class Schema(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError), db:
             db.execute(insert, ("g", "one"))
         self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_v4_file_reopen_and_v5_receipt_survive_interruption(self):
+        # Synthetic SQLite only. Android package replacement is a separate check.
+        source = SOURCE.with_name("CipherStore.java").read_text()
+
+        def upgrade(db, version):
+            block = source.split(f"if (version == {version}) {{")[1]
+            block = block.split(f"db.setVersion({version + 1})")[0]
+            for sql in re.findall(r'db\.execSQL\("([^"]+)"', block):
+                db.execute(sql)
+            db.execute(f"PRAGMA user_version={version + 1}")
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "fixture.db"
+            db = sqlite3.connect(path)
+            self.db.backup(db)
+            db.execute("PRAGMA foreign_keys=ON")
+            upgrade(db, 3)
+            db.execute("INSERT INTO product VALUES('p','g',1,'rice','{}')")
+            db.execute("INSERT INTO lot VALUES('l','g',1,'p',10,null,'{}')")
+            db.execute("INSERT INTO movement VALUES('m','g','op','l',1,10,'{}')")
+            db.commit()
+            original = list(db.iterdump())
+            db.execute("BEGIN")
+            upgrade(db, 4)
+            db.close()  # No commit during migration.
+            db = sqlite3.connect(path)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (4,))
+            self.assertEqual(list(db.iterdump()), original)
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("BEGIN")
+            upgrade(db, 4)
+            db.execute("INSERT INTO kitchen_intent(guest,token,kind,body,base,state,result) "
+                       "VALUES('g','a','buy','fixture',0,'applied','receipt')")
+            db.execute("UPDATE guest SET epoch=1")
+            db.commit()
+            db.execute("UPDATE lot SET remaining=0")
+            db.execute("UPDATE guest SET epoch=2")
+            db.close()  # Interrupted next transaction.
+            for _ in range(2):
+                db = sqlite3.connect(path)
+                try:
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (5,))
+                    self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+                    self.assertEqual(db.execute("SELECT * FROM guest").fetchall(),
+                                     [('g', 'synthetic', 7, 1)])
+                    self.assertEqual(db.execute("SELECT remaining FROM lot").fetchall(), [(10,)])
+                    self.assertEqual(db.execute("SELECT delta FROM movement").fetchall(), [(10,)])
+                    self.assertEqual(db.execute("SELECT token,state,result FROM kitchen_intent").fetchall(),
+                                     [('a', 'applied', 'receipt')])
+                finally:
+                    db.close()
 
     def test_history_and_scope(self):
         db = self.db

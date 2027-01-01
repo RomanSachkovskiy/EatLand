@@ -28,6 +28,47 @@ RowData meal(String id, String date) => {
   },
 };
 void main() {
+  for (final width in [320.0, 360.0]) {
+    testWidgets('empty shopping at 200% on $width', (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = Size(width, 720);
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      final db = KitchenRepository(
+        'synthetic',
+        send: (_, request) async => jsonDecode(request)['table'] == 'clock'
+            ? '{"epoch":0,"profile":0}'
+            : '[]',
+      );
+      String? target;
+      final dates = ScheduleDates('2028-02-29');
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Schedule(
+              db,
+              null,
+              0,
+              true,
+              dates: dates,
+              openPlan: (day) => target = day,
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final button = find.text('Перейти к плану');
+      await t.scrollUntilVisible(button, 200);
+      await t.pumpAndSettle();
+      await t.tap(button);
+      expect(target, '2028-02-29');
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
   final profileWithNut = Profile(
     preferences: {
       Preference.allergens: ['Орех'],
@@ -206,6 +247,12 @@ void main() {
     lots.add(lot('partial', 20, '2098-01-01'));
     final partial = menu();
     expect(partial.shopping.single.deficit.show(), '30');
+    expect(partial.shopping.single.id, 'rice');
+    expect(partial.restricted.map((n) => (n.id, n.required.show(), n.unit)), [
+      ('rice', '100', 'г'),
+      ('nut', '10', 'г'),
+    ]);
+    expect(partial.restricted.every((n) => !n.purchase.positive), isTrue);
     expect(partial.dishes.last.takes.map((t) => t['id']), [
       'early',
       'partial',
@@ -311,22 +358,90 @@ void main() {
         await t.pumpAndSettle();
       }
 
-      expect(find.textContaining('не хватает 50 г'), findsOneWidget);
-      expect(find.text('Внести покупку'), findsOneWidget);
-      expect(
-        find.textContaining('Фундук · ограничение профиля'),
-        findsOneWidget,
-      );
+      // ListView may not have built the next row yet. Visit in display order.
+      Future<void> reveal(Finder target) async {
+        await t.scrollUntilVisible(target, 120);
+        await t.pumpAndSettle();
+        expect(target, findsOneWidget);
+        expect(target.hitTestable(), findsOneWidget);
+      }
+
+      Future<void> safeOffer(int grams) async {
+        final summary = find.textContaining('не хватает $grams г');
+        await reveal(summary);
+        expect(t.widget<Text>(summary).data, startsWith('Рис · нужно 100 г'));
+        final button = find.text('Внести покупку');
+        await reveal(button);
+        expect(
+          find.descendant(
+            of: find.ancestor(of: summary, matching: find.byType(Card)),
+            matching: button,
+          ),
+          findsOneWidget,
+        );
+      }
+
+      await reveal(find.textContaining('Фундук · ограничение профиля'));
+      await safeOffer(50);
       await tap('Внести покупку');
       await t.enterText(find.byType(TextFormField).first, '20');
       await t.enterText(find.byType(TextFormField).at(1), '2099-12-31');
       await tap('Проверить покупку');
       await tap('Подтвердить покупку');
       expect(writes, 1);
-      expect(find.textContaining('не хватает 30 г'), findsOneWidget);
-      expect(find.text('Внести покупку'), findsOneWidget);
-      expect(find.textContaining('Фундук · исключено 10 г'), findsOneWidget);
-      expect(find.textContaining('Рис · исключено 100 г'), findsOneWidget);
+      await safeOffer(30);
+      await reveal(find.textContaining('Рис · исключено 100 г'));
+      await reveal(find.textContaining('Фундук · исключено 10 г'));
+      expect(writes, 1);
+      expect(lots.map((row) => row['product']), ['rice', 'rice']);
+    },
+  );
+
+  testWidgets(
+    'R02 restricted dish alone offers no purchase anywhere in the list',
+    (t) async {
+      // Fit the entire list so findsNothing cannot miss an off-screen button.
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(800, 2000);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final date = localDay();
+      final db = KitchenRepository(
+        'guest',
+        send: (_, request) async {
+          final cmd = jsonDecode(request);
+          expect(cmd['row'], isNull);
+          return jsonEncode(switch (cmd['table']) {
+            'clock' => {'epoch': 0, 'profile': 0},
+            'meal' => [shared(date).first],
+            _ => [],
+          });
+        },
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Schedule(
+              db,
+              profileWithNut,
+              0,
+              true,
+              dates: ScheduleDates(date),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final list = t.state<ScrollableState>(find.byType(Scrollable));
+      expect(list.position.maxScrollExtent, 0);
+      expect(find.text('Рис · исключено 100 г').hitTestable(), findsOneWidget);
+      expect(
+        find.text('Фундук · исключено 10 г').hitTestable(),
+        findsOneWidget,
+      );
+      expect(find.text('Внести покупку'), findsNothing);
+      expect(find.byType(FilledButton), findsNothing);
+      await t.pumpWidget(const SizedBox());
     },
   );
   test('Newly recorded allergen blocks an old edition', () {
