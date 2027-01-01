@@ -1,0 +1,238 @@
+name: Android upgrade
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-upgrade.yml'
+      - 'scripts/android/**'
+      - 'scripts/tests/test_android_up*.py'
+      - 'docs/ANDROID_UPDATES.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+env:
+  EATLAND_GENERATE: 'true'
+  PROFILE: cold
+  BASE: '58495b7b2bde64e96c29a364e39489e2ec976804'
+  BASE_TREE: 'a5771acf5de2c5054802e93f5b7b28564c75ee4f'
+  EATLAND_FLUTTER_ARCHIVE_SHA256: '2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce'
+  EATLAND_ANDROID_ARCHIVE_SHA256: |
+    37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e  platform-36_r02.zip
+    5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b  build-tools_r36_linux.zip
+    7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  commandlinetools-linux-13114758_latest.zip
+  EATLAND_REQUIRE_ANDROID_SHA256: 'true'
+
+jobs:
+  android:
+    if: github.repository == 'RomanSachkovskiy/EatLand' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify signed main and public inputs
+        env:
+          EATLAND_SIGNING_PUBKEY: ${{ vars.EATLAND_SIGNING_PUBKEY }}
+        run: |
+          set -euo pipefail
+          echo "UPGRADE_DEADLINE=$(( $(date +%s) + 57 * 60 ))" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^{tree})" != "$BASE_TREE"
+          python3 scripts/check_history.py --before 0000000000000000000000000000000000000000 --after "$GITHUB_SHA"
+          python3 scripts/check_public.py
+          python3 scripts/check_contract.py contracts/1.0.0
+          echo "CANDIDATE_TREE=$(git rev-parse HEAD^{tree})" >> "$GITHUB_ENV"
+      - name: Check release policy and simulated upgrade failures
+        run: python3 -m unittest discover -s scripts/tests -p 'test_android_up*.py'
+      - name: Prepare verified Flutter, JDK, generator and Android SDK
+        run: |
+          set -euo pipefail
+          scripts/ci/android-runtime-tools.sh preflight
+          scripts/ci/environment.sh
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/upgrade-gradle" >> "$GITHUB_ENV"
+          echo "PUB_CACHE=$RUNNER_TEMP/upgrade-pub" >> "$GITHUB_ENV"
+      - name: Install verified API 36 runtime and check KVM
+        run: scripts/ci/android-runtime-tools.sh install
+      - name: Resolve both locked release graphs and test in-place update
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ ${EATLAND_SIGNING_BUNDLE_V1+x}${MOON_SIGNING_BUNDLE_V1+x}${EATLAND_DEBUG_KEYSTORE+x} == '' ]]
+          temporary=$(mktemp -d "$RUNNER_TEMP/upgrade.XXXXXXXX")
+          evidence="$RUNNER_TEMP/eatland-runtime-evidence"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          pid=
+          adb_pid=
+          stage=setup
+          source scripts/ci/android-teardown.sh
+          cleanup() {
+            local code=$?
+            trap - EXIT
+            trap '' INT TERM HUP
+            stop_owned "$pid" || { echo 'Emulator teardown failed'; code=1; }
+            stop_adb || { echo 'ADB teardown failed'; code=1; }
+            if [[ $code != 0 ]]; then
+              if grep -Eiq 'dependency verification failed|checksum verification' "$temporary/gradle.log" 2>/dev/null; then
+                echo 'Dependency verification rejected an artifact'
+              elif grep -Eiq 'lock state|dependency lock' "$temporary/gradle.log" 2>/dev/null; then
+                echo 'Release graph does not match the locks'
+              elif grep -Eiq '429|Too Many Requests' "$temporary/gradle.log" "$temporary/pub.log" 2>/dev/null; then
+                echo 'Dependency service throttled requests'
+              fi
+            fi
+            rm -rf -- "$temporary" || code=1
+            if [[ $code == 0 && $stage == complete ]]; then
+              echo 'PASS Android upgrade and teardown'
+            else
+              echo "::error::Upgrade stopped at $stage (exit=$code)"
+              code=1
+            fi
+            exit "$code"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          trap 'exit 129' HUP
+          export TMPDIR="$temporary" ANDROID_AVD_HOME="$temporary/avd"
+          mkdir "$ANDROID_AVD_HOME"
+          source scripts/common/adb.sh
+          stage=versions
+          scripts/ci/versions.sh > "$temporary/versions.log" 2>&1
+          echo "Verified Flutter 3.50.3, Dart 3.14.3, JDK 21, Gradle 9.3.1 and SDK 36"
+          echo "BASE=$BASE TREE=$BASE_TREE TIP=$GITHUB_SHA TREE=$CANDIDATE_TREE"
+
+          # Apply to both the explicit resolution and Flutter's actual assembleRelease.
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cat > "$GRADLE_USER_HOME/init.d/upgrade.gradle" <<'GRADLE'
+          def params = gradle.startParameter
+          if (params.dependencyVerificationMode.name() != 'STRICT' || params.writeDependencyLocks) {
+              throw new GradleException('Strict dependency verification required')
+          }
+          gradle.projectsEvaluated {
+              def app = gradle.rootProject.findProject(':app')
+              if (app == null || !app.plugins.hasPlugin('com.android.application')) return
+              app.tasks.register('verifyUpgradeRelease') {
+                  doLast {
+                      ['releaseCompileClasspath', 'releaseRuntimeClasspath'].each { name ->
+                          def files = app.configurations.getByName(name).resolve()
+                          if (files.empty) throw new GradleException("Empty " + name)
+                          println("Verified " + name + " artifacts=" + files.size())
+                      }
+                  }
+              }
+          }
+          GRADLE
+          export GRADLE_OPTS="-Dorg.gradle.workers.max=4 -Dorg.gradle.caching=false"
+          # upgrade.py builds from Git objects and uses offline Pub. Populate only
+          # this runner's disposable dependency directories, using each tree's locks.
+          for code in 2 3; do
+            tree=$BASE_TREE
+            if [[ $code == 3 ]]; then tree=$CANDIDATE_TREE; fi
+            stage="materialize-$code"
+            root=$(mktemp -d "$temporary/source.XXXXXXXX")
+            PYTHONPATH=scripts/android python3 - "$tree" "$root" <<'PY'
+          from pathlib import Path
+          import sys
+          import build
+          build.isolated()
+          build.materialize(sys.argv[1], Path(sys.argv[2]))
+          PY
+            stage="locked-pub-$code"
+            echo "Resolving versionCode=$code tree=$tree"
+            (
+              cd "$root"
+              scripts/generate-sdks
+              cp scripts/locks/sdk-dart.pubspec.lock packages/sdk-dart/pubspec.lock
+              (cd packages/sdk-dart && dart pub get --enforce-lockfile && dart run build_runner build)
+              cd apps/eatland
+              flutter pub get --enforce-lockfile
+              flutter build apk --release --config-only --no-pub --build-number="$code" --dart-define=EATLAND_API_ORIGIN=
+            ) > "$temporary/pub.log" 2>&1
+            stage="strict-release-$code"
+            (
+              cd "$root/apps/eatland/android"
+              ./gradlew --no-daemon --no-build-cache --console=plain --max-workers=4 \
+                --dependency-verification strict \
+                -Ptarget-platform=android-arm,android-arm64,android-x64 -Ptarget=lib/main.dart \
+                :app:verifyUpgradeRelease
+            ) > "$temporary/gradle.log" 2>&1
+            for kind in Compile Runtime; do
+              grep -E "^Verified release${kind}Classpath artifacts=[1-9][0-9]*$" "$temporary/gradle.log"
+            done
+            for lock in scripts/locks/sdk-dart.pubspec.lock apps/eatland/pubspec.lock \
+              apps/eatland/android/app/gradle.lockfile apps/eatland/android/gradle/verification-metadata.xml; do
+              git cat-file blob "$tree:$lock" | cmp - "$root/$lock"
+            done
+            cmp "$root/scripts/locks/sdk-dart.pubspec.lock" "$root/packages/sdk-dart/pubspec.lock"
+            rm -rf -- "$root"
+          done
+
+          stage=avd
+          device() { timeout --kill-after=3 20 "$adb" -s emulator-5554 "$@"; }
+          printf 'no\n' | timeout 30 "$ANDROID_HOME/cmdline-tools/19.0/bin/avdmanager" create avd \
+            --name upgrade --package 'system-images;android-36;default;x86_64' --device pixel
+          [[ -z $(ss -Hltn 'sport = :5554 or sport = :5555') ]]
+          setsid "$ANDROID_HOME/emulator/emulator" -avd upgrade -port 5554 -accel on -gpu swiftshader \
+            -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim > "$temporary/emulator.log" 2>&1 &
+          pid=$!
+          stage=boot
+          start=$SECONDS
+          until [[ $(device shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; do
+            kill -0 "$pid"
+            (( SECONDS - start < 240 ))
+            sleep 2
+          done
+          kill -0 "$pid"
+          device emu avd name | tr -d '\r' | grep -Fx upgrade
+          device shell svc power stayon true
+          device shell cmd connectivity airplane-mode enable
+          device shell svc wifi disable
+          device shell svc data disable
+          device shell wm size 1080x1920
+          device shell input keyevent KEYCODE_WAKEUP
+          device shell wm dismiss-keyguard
+          echo "Clean API 36 x86_64 KVM boot in $((SECONDS-start))s"
+          stage=upgrade
+          # Only fixed labels and validated public hashes may reach the console.
+          cat > "$temporary/progress.py" <<'PY'
+          import os
+          import re
+          import sys
+
+          base = os.environ["BASE"]
+          old, new = os.environ["BASE_TREE"], os.environ["CANDIDATE_TREE"]
+          expected = f"PASS {base} {old} {new} eatland.client 2 -> 3 "
+          milestones = [f"UNSIGNED {old} 2 ", f"UNSIGNED {new} 3 ", "base ", "candidate ", expected]
+          failure = "build or device preflight"
+          for line in sys.stdin:
+              line = line.rstrip()
+              if milestones and re.fullmatch(re.escape(milestones[0]) + "[a-f0-9]{64}", line):
+                  label = milestones.pop(0)
+                  if label != expected:
+                      print(line, flush=True)
+              if line == "Offline profile round trip after force-stop passed":
+                  print("Synthetic profile reopened", flush=True)
+              frame = re.search(r'File ".*/scripts/android/(?:upgrade|build|release)\.py", line ([0-9]+), in ([a-z_]+)$', line)
+              if frame and frame[2] in {
+                  "check_device", "compile_probe", "test_sign", "transport", "installed",
+                  "exercise", "inputs", "seed", "verify_ui", "snapshot", "version",
+                  "run", "inspect", "verify", "check_report", "identity", "tool", "install"
+              }:
+                  failure = frame[2] + " line " + frame[1]
+          if milestones:
+              sys.exit("Upgrade did not finish at " + failure)
+          PY
+          # Never stream raw SDK, UI or instrumentation output into Actions.
+          remaining=$(( UPGRADE_DEADLINE - $(date +%s) ))
+          (( remaining > 0 ))
+          timeout --kill-after=15 "${remaining}s" python3 -u scripts/android/upgrade.py "$CANDIDATE_TREE" --disposable-emulator-5554 2>&1 |
+            python3 "$temporary/progress.py"
+          echo 'Verified installed SHA-256, guest, encrypted snapshot and two UI passes after install -r'
+          stage=complete
