@@ -1,9 +1,12 @@
 """Summarize synthetic Android smoke state without publishing raw device data."""
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import time
 from xml.etree import ElementTree
 
 
@@ -69,6 +72,58 @@ def foreground(windows, field):
     return "other"
 
 
+def focus_state(windows, package):
+    if re.search(r"\bmShowingLockscreen=true\b", windows):
+        return "locked"
+    for field in ("mFocusedApp", "mCurrentFocus"):
+        match = re.search(rf"(?m)^\s*{field}=(.*)$", windows)
+        if not match or match[1].strip() == "null":
+            return "no-focus"
+        if not re.search(r"(?<![\w.])" + re.escape(package) + "/", match[1]):
+            if field == "mFocusedApp":
+                return "foreign-app"
+            if "com.android.systemui/" in match[1] or "NotificationShade" in match[1]:
+                return "system-ui"
+            if "permissioncontroller/" in match[1]:
+                return "permission-ui"
+            if "Application Not Responding" in match[1] or "Application Error" in match[1]:
+                return "app-error"
+            return "foreign-window"
+    return "ready"
+
+
+def sample(shell, home):
+    if shell("getprop", "sys.boot_completed") != "1" or shell("am", "get-current-user") != "0":
+        return "boot"
+    package = PACKAGE
+    if home:
+        result = shell("cmd", "package", "resolve-activity", "--brief", "--user", "0",
+                       "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
+        component = re.fullmatch(r"([\w.]+)/[\w.$]+", result.splitlines()[-1] if result else "")
+        if not component or component[1] in ("android", PACKAGE):
+            return "launcher"
+        package = component[1]
+    return focus_state(shell("dumpsys", "window"), package)
+
+
+def wait_ready(shell, home=True):
+    # No dialog clicks, HOME/BACK injection, app restarts or changes to device settings.
+    deadline = time.monotonic() + 60
+    stable = 0
+    state = "boot"
+    while time.monotonic() < deadline:
+        try:
+            state = sample(shell, home)
+        except subprocess.SubprocessError:
+            state = "adb-error"
+        stable = stable + 1 if state == "ready" else 0
+        if stable >= (3 if home else 2) and time.monotonic() < deadline:
+            return
+        time.sleep(1)
+    print("AVD_WAIT", "home" if home else "app", state, flush=True)
+    raise RuntimeError("Stable Android focus unavailable")
+
+
 def diagnostics(samples, windows, launched_pid, current_pid, pid_exit):
     has_pid = re.fullmatch(r"[0-9]+", current_pid) is not None
     process = "probe-failed" if pid_exit != 0 else (
@@ -77,6 +132,7 @@ def diagnostics(samples, windows, launched_pid, current_pid, pid_exit):
     return {
         "samples": dict(sorted(Counter(samples).items())),
         "focused_window": foreground(windows, "mCurrentFocus"),
+        "focus_state": focus_state(windows, PACKAGE),
         "focused_application": foreground(windows, "mFocusedApp"),
         "process": process,
         "pid_at_launch": int(launched_pid),
@@ -87,7 +143,14 @@ def diagnostics(samples, windows, launched_pid, current_pid, pid_exit):
 
 if __name__ == "__main__":
     action, *args = sys.argv[1:]
-    if action == "hierarchy":
+    if action == "ready":
+        def shell(*command):
+            adb = Path(os.environ["ANDROID_HOME"]) / "platform-tools/adb"
+            return subprocess.check_output([adb, "-s", "emulator-5554", "shell", *command],
+                                           stderr=subprocess.DEVNULL, text=True, timeout=8).strip()
+
+        wait_ready(shell)
+    elif action == "hierarchy":
         print(hierarchy(Path(args[0])))
     elif action == "dump":
         print(dump_status(int(args[0]), Path(args[1]).read_text(errors="replace")))

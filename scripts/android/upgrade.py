@@ -149,6 +149,7 @@ def version(shell, expected):
 
 
 def seed(ui):
+    ui["wait_ready"](ui["shell"])
     ui["launch"]()
     tap, enter, see = ui["tap"], ui["enter"], ui["bounds"]
     tap("Продолжить как гость")
@@ -302,6 +303,15 @@ def bind_ui(ui):
 
     ui["adb"] = adb
     ui["shell"].__globals__["adb"] = adb
+    wait_ready = runpy.run_path(str(HERE.parent / "ci/android-ui.py"))["wait_ready"]
+    launch = ui["launch"]
+
+    def focused_launch():
+        launch()
+        wait_ready(ui["shell"], home=False)
+
+    ui["wait_ready"] = wait_ready
+    ui["launch"] = focused_launch
 
 
 def main():

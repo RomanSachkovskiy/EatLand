@@ -94,8 +94,10 @@ device shell svc data disable
 device shell settings get global airplane_mode_on | tr -d '\r' | grep -Fx 1
 stage=launch
 device shell input keyevent KEYCODE_WAKEUP
-device shell input keyevent 82
 device shell wm dismiss-keyguard
+stage=launcher-ready
+timeout --kill-after=3 90 python3 scripts/ci/android-ui.py ready
+stage=launch
 device logcat -c
 launch_code=0
 device shell am start -W -n "$package/.MainActivity" > "$temporary/launch.txt" || launch_code=$?

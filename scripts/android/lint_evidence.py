@@ -85,9 +85,9 @@ def report(tree):
         raise ValueError
     xml = subprocess.check_output(["git", "--no-replace-objects", "cat-file", "blob",
                                    tree + ":" + METADATA], stderr=subprocess.DEVNULL, timeout=10)
-    from lint_policy import GAV, extended
+    from lint_policy import GAV, OPTIONAL, extended
     xml = extended(xml)
-    rows = sorted(set(observations(home, xml, GAV.values())))
+    rows = sorted(set(observations(home, xml, (*GAV.values(), *OPTIONAL))))
     print("Lint cache observations only; no trust granted. Metadata SHA256", hashlib.sha256(xml).hexdigest())
     for row in rows[:64]:
         print("LINT_REVIEW", *row)

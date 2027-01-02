@@ -159,6 +159,37 @@ exit "$code"
 
 
 class AndroidUiTests(unittest.TestCase):
+    def test_window_focus_requires_both_and_no_lock(self):
+        windows = ("mFocusedApp=ActivityRecord{abc u0 eatland.client/.MainActivity}\n"
+                   "mCurrentFocus=Window{abc u0 eatland.client/.MainActivity}\n")
+        self.assertEqual(ui.focus_state(windows, ui.PACKAGE), "ready")
+        self.assertEqual(ui.focus_state(windows + "mShowingLockscreen=true", ui.PACKAGE), "locked")
+        for value, outcome in (("foreign/.Private", "foreign-window"),
+                               ("com.android.systemui/.Private", "system-ui"),
+                               ("com.android.permissioncontroller/.Private", "permission-ui"),
+                               ("null", "no-focus")):
+            sample = windows.split("mCurrentFocus=")[0] + "mCurrentFocus=" + value
+            self.assertEqual(ui.focus_state(sample, ui.PACKAGE), outcome)
+
+    def test_launcher_wait_restarts_on_overlay_and_times_out_closed(self):
+        with patch.object(ui, "sample", side_effect=["ready", "ready", "foreign-window",
+                                                     "ready", "ready", "ready"]) as probe, \
+                patch.object(ui.time, "sleep"):
+            ui.wait_ready(None)
+            self.assertEqual(probe.call_count, 6)
+        with patch.object(ui, "sample", return_value="foreign-window"), \
+                patch.object(ui.time, "monotonic", side_effect=[0, 1, 62]), \
+                patch.object(ui.time, "sleep"), self.assertRaises(RuntimeError):
+            ui.wait_ready(None, home=False)
+
+    def test_launcher_probe_uses_resolved_home_for_user_zero(self):
+        def shell(*args):
+            return {"getprop": "1", "am": "0", "cmd": "home.example/.Launcher",
+                    "dumpsys": "mFocusedApp=home.example/.Launcher\nmCurrentFocus=home.example/.Launcher"}[args[0]]
+
+        self.assertEqual(ui.sample(shell, True), "ready")
+        self.assertEqual(ui.sample(shell, False), "foreign-app")
+
     def test_requires_both_visible_app_labels(self):
         title = '<node package="eatland.client" bounds="[0,0][9,9]" text="EatLand"/>'
         unavailable = '<node package="eatland.client" bounds="[1,1][9,9]" content-desc="Сервер недоступен"/>'

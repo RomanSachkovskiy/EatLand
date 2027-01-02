@@ -264,13 +264,14 @@ class LintPolicyTests(unittest.TestCase):
         policy = self.policy
         result = policy.extended(self.original)
         old, new = pins(self.original), pins(result)
-        expected = {(group, name, policy.VERSION, f"{name}-{policy.VERSION}.{ext}", digest)
+        expected = {(group, name, policy.GAV[name][2], f"{name}-{policy.GAV[name][2]}.{ext}", digest)
                     for name, (group, pom, jar) in policy.INPUTS.items()
                     for ext, digest in (("pom", pom), ("jar", jar))}
-        self.assertEqual(len(expected), 18)
-        self.assertEqual(len(new - old), 17)
+        self.assertEqual(len(expected), 20)
+        self.assertEqual(len(new - old), 19)
         self.assertEqual(new, old | expected)
-        self.assertNotIn(b"groovy", result)
+        self.assertNotIn(b"groovy-bom", result)
+        self.assertIn(b"groovy-3.0.22.jar", result)
         for invalid in (self.original + b" ", result):
             with self.assertRaises(ValueError):
                 policy.extended(invalid)
@@ -345,7 +346,7 @@ class LintPolicyTests(unittest.TestCase):
             fault = None
             policy.verify_file("lint", "jar")
 
-    def test_evidence_for_external_edge_does_not_pin_it(self):
+    def test_evidence_rejects_conflicting_groovy_bytes(self):
         evidence = module("lint_evidence")
         with tempfile.TemporaryDirectory() as work:
             root = Path(work).resolve()
@@ -355,5 +356,37 @@ class LintPolicyTests(unittest.TestCase):
             slot.mkdir(parents=True)
             (slot / "groovy-3.0.22.pom").write_bytes(raw)
             rows = list(evidence.observations(root, self.policy.extended(self.original), self.policy.GAV.values()))
-            self.assertEqual(rows, [("UNPINNED", ":".join(gav), "groovy-3.0.22.pom",
+            self.assertEqual(rows, [("CONFLICT", ":".join(gav), "groovy-3.0.22.pom",
                                      hashlib.sha256(raw).hexdigest())])
+
+    def test_only_groovy_uses_central_and_requires_all_checksums(self):
+        policy = self.policy
+        with patch.object(policy.http.client, "HTTPSConnection") as client:
+            response = client.return_value.getresponse.return_value.__enter__.return_value
+            for status in (301, 404, 500):
+                response.status = status
+                with self.assertRaises(ValueError):
+                    policy.fetch("groovy", "jar", ".sha512", bytes)
+                self.assertEqual(client.call_args.args, ("repo.maven.apache.org",))
+                self.assertEqual(client.return_value.request.call_args.args, (
+                    "GET", "/maven2/org/codehaus/groovy/groovy/3.0.22/groovy-3.0.22.jar.sha512"))
+            client.reset_mock()
+            for name in ("groovy-bom", "jansi", "../groovy"):
+                with self.assertRaises(ValueError):
+                    policy.fetch(name, "pom", "", bytes)
+            client.assert_not_called()
+
+    def test_groovy_optional_edges_and_no_bom(self):
+        edges = "".join(f"<dependency><groupId>{g}</groupId><artifactId>{a}</artifactId>"
+                        f"<version>{v}</version><scope>runtime</scope><optional>true</optional></dependency>"
+                        for g, a, v in self.policy.OPTIONAL)
+        raw = ('<project xmlns="http://maven.apache.org/POM/4.0.0"><groupId>org.codehaus.groovy</groupId>'
+               '<artifactId>groovy</artifactId><version>3.0.22</version><packaging>jar</packaging>'
+               f'<dependencies>{edges}</dependencies></project>').encode()
+        self.policy.check_pom("groovy", raw)
+        for invalid in (raw.replace(b"true", b"false"), raw.replace(b"runtime", b"import"),
+                        raw.replace(b"3.0.22", b"3.0.23"),
+                        raw.replace(b"</project>", b"<dependencyManagement/></project>"),
+                        raw.replace(b"</project>", b"<parent/></project>")):
+            with self.assertRaises(ValueError):
+                self.policy.check_pom("groovy", invalid)

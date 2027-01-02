@@ -1,4 +1,4 @@
-"""Verify the closed Google Maven input set before extending a disposable copy."""
+"""Verify the closed Maven input set before extending a disposable copy."""
 from functools import lru_cache
 import hashlib
 import http.client
@@ -40,10 +40,14 @@ INPUTS = {
     "play-sdk-proto": ("com.android.tools",
         "2c3d001f09cc6852dafb76997f5d50313e378befb78482ebe007699a813e1a52",
         "c6fc15a5c203064cfd2c8a176fdeac72ae0a2d743ec47a2e66a0238d8d870b6b"),
+    "groovy": ("org.codehaus.groovy",
+        "51b731e5cff121efd6d320f4a801cd616869c5bed4e9c0e353b29060b1d2355f",
+        "c92c92c4b9b183f9981ba7399f36592e5e3ad6f4cdac7101b5a22cc17998d13f"),
 }
 
-# Exact boundary of the nine POMs. No dependency may supply a download URL.
-GAV = {name: (entry[0], name, VERSION) for name, entry in INPUTS.items()}
+# Exact boundary of the ten POMs. No dependency may supply a download URL.
+GAV = {name: (entry[0], name, "3.0.22" if name == "groovy" else VERSION)
+       for name, entry in INPUTS.items()}
 for group, version, modules in (
     ("com.android.tools", VERSION, "common sdklib sdk-common"),
     ("com.android.tools.lint", VERSION, "lint-model lint-typedef-remover"),
@@ -57,11 +61,19 @@ for group, version, modules in (
     ("org.ow2.asm", "9.9", "asm asm-analysis asm-commons asm-tree"),
     ("commons-io", "2.16.1", "commons-io"),
     ("net.sf.kxml", "2.3.0", "kxml2"),
-    ("org.codehaus.groovy", "3.0.22", "groovy"),
 ):
     GAV.update({name: (group, name, version) for name in modules.split()})
 
-# Compile then runtime, in published order. Groovy is an edge, NOT a new pin.
+# These optional edges are checked, never fetched or pinned.
+OPTIONAL = [
+    ("com.thoughtworks.xstream", "xstream", "1.4.20"),
+    ("org.fusesource.jansi", "jansi", "2.4.1"),
+    ("org.apache.ivy", "ivy", "2.5.2"),
+    ("org.codehaus.gpars", "gpars", "1.2.1"),
+    ("com.tunnelvisionlabs", "antlr4-runtime", "4.9.0"),
+]
+
+# Compile then runtime, in published order.
 EDGES = {
     "lint-gradle": ("", "intellij-core kotlin-compiler uast common lint lint-typedef-remover groovy"),
     "lint": ("lint-api lint-checks", "intellij-core kotlin-compiler uast protos shared tracker "
@@ -91,6 +103,16 @@ def check_pom(name, raw):
         return tuple(node.findtext(ns + key) for key in ("groupId", "artifactId", "version"))
 
     require(project.tag == ns + "project" and coordinate(project) == GAV[name])
+    if name == "groovy":
+        require(project.findtext(ns + "packaging") == "jar")
+        for tag in ("parent", "dependencyManagement", "profiles", "repositories"):
+            require(project.find(ns + tag) is None)
+        direct = project.findall(ns + "dependencies/" + ns + "dependency")
+        require(direct == list(project.iter(ns + "dependency")))
+        require([coordinate(dep) for dep in direct] == OPTIONAL)
+        require(all(dep.findtext(ns + "scope") == "runtime" and dep.findtext(ns + "optional") == "true"
+                    for dep in direct))
+        return
     actual = [(coordinate(dep), dep.findtext(ns + "scope")) for dep in project.iter(ns + "dependency")]
     expected = [(GAV[item], scope) for scope, names in zip(("compile", "runtime"), EDGES[name])
                 for item in names.split()]
@@ -99,14 +121,19 @@ def check_pom(name, raw):
 
 def fetch(name, ext, suffix, consume):
     require(name in INPUTS and ext in ("pom", "jar") and suffix in ("", ".sha256", ".sha512", ".sha1", ".md5"))
-    group = INPUTS[name][0].replace(".", "/")
-    path = f"/dl/android/maven2/{group}/{name}/{VERSION}/{name}-{VERSION}.{ext}{suffix}"
+    group, _, version = GAV[name]
+    if name == "groovy":
+        require(GAV[name] == ("org.codehaus.groovy", "groovy", "3.0.22"))
+        host, prefix = "repo.maven.apache.org", "/maven2"
+    else:
+        host, prefix = "dl.google.com", "/dl/android/maven2"
+    path = f"{prefix}/{group.replace('.', '/')}/{name}/{version}/{name}-{version}.{ext}{suffix}"
     # No redirect handler, environment proxy, credentials, or cache.
-    connection = http.client.HTTPSConnection("dl.google.com", timeout=30, context=ssl.create_default_context())
+    connection = http.client.HTTPSConnection(host, timeout=30, context=ssl.create_default_context())
     try:
         connection.request("GET", path, headers={"Accept-Encoding": "identity"})
         with connection.getresponse() as response:
-            if response.status == 404 and suffix in (".sha512", ".sha1", ".md5"):
+            if name != "groovy" and response.status == 404 and suffix in (".sha512", ".sha1", ".md5"):
                 return False
             require(response.status == 200 and response.getheader("Content-Encoding", "identity") == "identity")
             limit = 256 if suffix else (256 * 1024 if ext == "pom" else 160 * 1024 * 1024)
@@ -139,10 +166,10 @@ def verify_file(name, ext):
         if fetch(name, ext, "." + alg, sidecar.extend):
             require(sidecar.strip().lower() == digest.hexdigest().encode())
         else:
-            require(alg != "sha256")
+            require(name != "groovy" and alg != "sha256")
     if ext == "pom":
         check_pom(name, bytes(pom))
-    print("Google Maven verified", ":".join(GAV[name]), ext, expected, flush=True)
+    print("Maven verified", ":".join(GAV[name]), ext, expected, flush=True)
 
 
 @lru_cache(maxsize=1)
@@ -153,12 +180,12 @@ def preflight():
     require(not (Path.home() / ".eatland-android").is_symlink() and not (Path.home() / ".eatland-android").exists())
     for ext in ("pom", "jar"):
         for name in INPUTS:
-            print("Google Maven checking", name, ext, flush=True)
+            print("Maven checking", name, ext, flush=True)
             verify_file(name, ext)
     return True
 
 
-EFFECTIVE = "0b84dcd5a5baec2aed22817abe334e98c0e0958e4a50dfe42fa0766f4932912f"
+EFFECTIVE = "280a4537c925f66ee49bab2eab47bd9f6affc88a01916cb5634f1ee4638646ce"
 
 
 def extended(original):
@@ -166,12 +193,13 @@ def extended(original):
     require(hashlib.sha256(original).hexdigest() == ORIGINAL)
     text = original.decode()
     for name, (group, pom, jar) in INPUTS.items():
-        opening = f'      <component group="{group}" name="{name}" version="{VERSION}">\n'
+        version = GAV[name][2]
+        opening = f'      <component group="{group}" name="{name}" version="{version}">\n'
         artifacts = ""
         for ext, digest in (("pom", pom), ("jar", jar)):
             if name == "manifest-merger" and ext == "jar":
                 continue
-            artifacts += (f'         <artifact name="{name}-{VERSION}.{ext}">'
+            artifacts += (f'         <artifact name="{name}-{version}.{ext}">'
                           f'<sha256 value="{digest}"/></artifact>\n')
         if name == "manifest-merger":
             require(text.count(opening) == 1)
@@ -184,9 +212,7 @@ def extended(original):
     require(hashlib.sha256(result).hexdigest() == EFFECTIVE)
     components = {tuple(c.attrib[key] for key in ("group", "name", "version"))
                   for c in ET.fromstring(result).findall(".//{*}component")}
-    # Groovy is declared by lint-gradle but outside Google Maven. Never add
-    # a pin for it here. Strict Gradle must reject it if actually resolved.
-    require(set(GAV.values()) - components == {GAV["groovy"]})
+    require(set(GAV.values()) <= components)
     return result
 
 
@@ -210,4 +236,4 @@ if __name__ == "__main__":
         extended(Path(METADATA).read_bytes())
         print("Verified POM graph and policy", ORIGINAL, EFFECTIVE)
     except Exception:
-        sys.exit("Google Maven Lint preflight failed")
+        sys.exit("Maven Lint preflight failed")

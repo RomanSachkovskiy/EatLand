@@ -50,7 +50,7 @@ jobs:
           echo "CANDIDATE_TREE=$(git rev-parse HEAD^{tree})" >> "$GITHUB_ENV"
       - name: Check release policy and simulated upgrade failures
         run: python3 -m unittest discover -s scripts/tests -p 'test_android_up*.py'
-      - name: Verify fixed Google Maven graph before Gradle
+      - name: Verify pinned Google Maven and Groovy inputs before Gradle
         timeout-minutes: 8
         run: python3 -I scripts/android/lint_policy.py
       - name: Prepare verified Flutter, JDK, generator and Android SDK
@@ -238,6 +238,8 @@ jobs:
           failure = "build or device preflight"
           for line in sys.stdin:
               line = line.rstrip()
+              if re.fullmatch(r"AVD_WAIT (home|app) (boot|locked|launcher|no-focus|foreign-app|foreign-window|system-ui|permission-ui|app-error|adb-error|ready)", line):
+                  print(line, flush=True)
               if line.startswith("UPGRADE ") and line[8:] in stages:
                   signals.clear()
                   phase = line[8:]
