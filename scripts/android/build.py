@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -48,26 +49,93 @@ def materialize(tree, root):
         path.chmod(0o755 if mode == b"100755" else 0o644)
 
 
+# Emit only literals. Never interpolate tool output, paths, or exception messages.
+TASKS = (
+    "assembleRelease", "compileFlutterBuildRelease", "compileReleaseKotlin",
+    "compileReleaseJavaWithJavac", "minifyReleaseWithR8", "shrinkReleaseRes",
+    "lintVitalAnalyzeRelease", "lintVitalReportRelease", "lintVitalRelease",
+    "generateReleaseLintVitalReportModel", "mergeReleaseNativeLibs",
+    "processReleaseResources", "checkReleaseAarMetadata", "packageRelease",
+    "mergeReleaseResources", "stripReleaseDebugSymbols", "mergeExtDexRelease",
+)
+HINTS = {
+    "verification": rb"dependency verification failed|checksum verification|failed to verify|verification metadata",
+    "checksum": rb"checksum is missing|checksum is not present|expected a 'sha256'|checksum mismatch",
+    "locks": rb"lock state|dependency lock|lockfile|locked version|lock mode is strict",
+    "lint-runtime": rb"lint-gradle|lintClassPath|lint[-_]?cli\b",
+    "lint": rb"lintVital|lint-gradle|com\.android\.tools\.lint|lintClassPath",
+    "r8": rb"missing classes detected while running r8|com\.android\.tools\.r8|error: r8",
+    "missing-class": rb"missing class |missing_rules\.txt",
+    "play-core": rb"missing class com\.google\.android\.play\.core\.",
+    "detached-config": rb"detachedConfiguration[0-9]+",
+    "release-classpath": rb"release(?:Runtime|Compile)Classpath",
+    "kotlin-compiler": rb"kotlinCompilerClasspath|kotlinCompilerPluginClasspath|kotlin compilation error",
+    "aapt2": rb"android resource linking failed|aapt2.{0,120}error:",
+    "resolution": rb"could not resolve|could not find |could not download",
+    "offline": rb"not available offline|not in cache|no cached version|version solving failed",
+    "network": rb"unknownhostexception|connection reset|read timed out|too many requests|http 429",
+    "disk": rb"no space left|disk quota",
+    "memory": rb"outofmemoryerror|java heap space|gc overhead limit",
+    "daemon": rb"daemon disappeared|daemon has disappeared",
+    "filesystem": rb"permission denied|no such file or directory|file name too long|failed to create directory",
+    "flutter-aot": rb"(?:aot_android|gen_snapshot|kernel_snapshot).{0,180}failed",
+    "apk-output": rb"failed to produce an \.apk|could not find the generated apk",
+}
+
+
+def hints(output):
+    output = re.sub(rb"\x1b\[[0-9;]*m", b"", output)
+    found = False
+    for task in TASKS:
+        path = rb"(?::app:)?" + task.encode()
+        if re.search(rb"(?:Execution failed for task '|dependencies of task ')" + path + rb"'"
+                     rb"|> Task " + path + rb" FAILED\b", output):
+            found = True
+            yield "task=" + task
+    if not found and re.search(rb"Execution failed for task |dependencies of task |Gradle task .{0,100} failed", output):
+        yield "task=unidentified"
+    for label, pattern in HINTS.items():
+        if re.search(pattern, output, re.I):
+            yield "hint=" + label
+
+
+def run(folder, step, *command):
+    print("BUILD", step, flush=True)
+    try:
+        # Keep child output out of the workflow protocol, including forged milestones.
+        subprocess.run(command, cwd=folder, check=True, timeout=1800,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        print("BUILD", "timeout" if isinstance(error, subprocess.TimeoutExpired) else
+              "signal" if error.returncode < 0 else "exit", flush=True)
+        for hint in hints(error.output or b""):
+            print("BUILD", hint, flush=True)
+        raise
+    except OSError:
+        print("BUILD launch-error", flush=True)
+        raise
+
+
 def build(tree, code, output):
     isolated()
     release.require(len(tree) == 40 and all(c in "0123456789abcdef" for c in tree))
     release.number(str(code))
     with tempfile.TemporaryDirectory() as work:
         root = Path(work).resolve()
+        print("BUILD materialize", flush=True)
         materialize(tree, root)
         sdk = root / "packages/sdk-dart"
         app = root / "apps/eatland"
 
-        def run(folder, *command):
-            subprocess.run(command, cwd=folder, check=True, timeout=1800)
-
-        run(root, "scripts/generate-sdks")
+        run(root, "generate-sdks", "scripts/generate-sdks")
+        print("BUILD sdk-lock", flush=True)
         shutil.copyfile(root / "scripts/locks/sdk-dart.pubspec.lock", sdk / "pubspec.lock")
-        run(sdk, "dart", "pub", "get", "--enforce-lockfile", "--offline")
-        run(sdk, "dart", "run", "build_runner", "build")
-        run(app, "flutter", "pub", "get", "--enforce-lockfile", "--offline")
-        run(app, "flutter", "build", "apk", "--release", "--no-pub",
+        run(sdk, "sdk-pub-offline", "dart", "pub", "get", "--enforce-lockfile", "--offline")
+        run(sdk, "build-runner", "dart", "run", "build_runner", "build")
+        run(app, "app-pub-offline", "flutter", "pub", "get", "--enforce-lockfile", "--offline")
+        run(app, "flutter-assembleRelease", "flutter", "build", "apk", "--release", "--no-pub",
             f"--build-number={code}", "--dart-define=EATLAND_API_ORIGIN=")
+        print("BUILD locate-apk", flush=True)
         outputs = app / "build/app/outputs"
         # AGP and Flutter can expose the same universal output at two paths.
         copies = list((outputs / "apk/release").glob("*.apk"))
@@ -75,7 +143,9 @@ def build(tree, code, output):
         release.require(copies and all(p.is_file() and not p.is_symlink() for p in copies))
         release.require(len({release.digest(p) for p in copies}) == 1)
         apk = copies[0]
+        print("BUILD inspect-apk", flush=True)
         release.inspect(apk, code, tools())
+        print("BUILD copy-apk", flush=True)
         with output.open("xb") as dest, apk.open("rb") as src:
             shutil.copyfileobj(src, dest)
         release.require(release.digest(apk) == release.digest(output))

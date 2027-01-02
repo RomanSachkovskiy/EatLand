@@ -171,3 +171,37 @@ class Upgrade(unittest.TestCase):
             device.state["pm path " + APP] = path
             with self.assertRaises(ValueError):
                 upgrade.installed(device.shell, APP, self.hashes["base"])
+
+
+class BuildDiagnostics(unittest.TestCase):
+    def test_release_failure_signals(self):
+        for log, expected in (
+            (b"Execution failed for task ':app:lintVitalAnalyzeRelease'.\n"
+             b"Dependency verification failed for configuration ':app:lintClassPath'",
+             {"task=lintVitalAnalyzeRelease", "hint=verification", "hint=lint", "hint=lint-runtime"}),
+            (b"> Task :app:minifyReleaseWithR8 FAILED\nERROR: R8: Missing class com.google.android.play.core.X",
+             {"task=minifyReleaseWithR8", "hint=r8", "hint=missing-class", "hint=play-core"}),
+            (b"Could not determine the dependencies of task ':app:packageRelease'.\nNo lock state",
+             {"task=packageRelease", "hint=locks"}),
+            (b"Execution failed for task ':app:PRIVATE'.\nNo space left on device",
+             {"task=unidentified", "hint=disk"}),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(set(upgrade.build.hints(log)), expected)
+
+    def test_child_cannot_inject_progress_or_workflow_commands(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import subprocess
+
+        payload = (b"::error::PRIVATE\nUPGRADE test-sign\nUNSIGNED " + b"a" * 40 + b" 2 " +
+                   b"0" * 64 + b"\n<hierarchy>PRIVATE</hierarchy>\nBUILD task=packageRelease\n")
+        for error, label in ((subprocess.CalledProcessError(1, "fake", payload), "exit"),
+                             (subprocess.TimeoutExpired("fake", 1, payload), "timeout")):
+            stream = StringIO()
+            with patch.object(subprocess, "run", side_effect=error) as child, redirect_stdout(stream):
+                with self.assertRaises(type(error)):
+                    upgrade.build.run(".", "generate-sdks", "fake")
+            self.assertEqual(child.call_args.kwargs["stdout"], subprocess.PIPE)
+            self.assertEqual(child.call_args.kwargs["stderr"], subprocess.STDOUT)
+            self.assertEqual(stream.getvalue(), f"BUILD generate-sdks\nBUILD {label}\n")

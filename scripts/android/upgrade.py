@@ -28,14 +28,18 @@ def compile_probe(folder, tools):
         '<application android:allowBackup="false"/>'
         '<instrumentation android:name="eatland.probe.UpgradeProbe" '
         'android:targetPackage="eatland.client"/></manifest>', encoding="utf-8")
+    print("UPGRADE probe-javac", flush=True)
     tool(["javac", "-source", "8", "-target", "8", "-bootclasspath", platform,
           "-d", folder, HERE / "UpgradeProbe.java"])
+    print("UPGRADE probe-d8", flush=True)
     tool([tools / "d8", "--min-api", "24", "--lib", platform, "--output", folder,
           folder / "eatland/probe/UpgradeProbe.class"])
     plain = folder / "probe-raw.apk"
+    print("UPGRADE probe-link", flush=True)
     tool([tools / "aapt2", "link", "-I", platform, "--manifest", manifest, "-o", plain])
     with zipfile.ZipFile(plain, "a") as apk:
         apk.write(folder / "classes.dex", "classes.dex")
+    print("UPGRADE probe-align", flush=True)
     tool([tools / "zipalign", "4", plain, folder / "probe.apk"])
 
 
@@ -241,24 +245,31 @@ def exercise(ui, folder, hashes, pin, session):
 
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
+    print("UPGRADE install-base", flush=True)
     install("base", ())
     uid = version(shell, 2)
+    print("UPGRADE install-probe", flush=True)
     install("probe", (PACKAGE,))
     both = (PACKAGE, PROBE)
     check_device(shell, both, session)
     try:
+        print("UPGRADE seed", flush=True)
         seed(ui)
         verify_ui(ui)
         check_device(shell, both, session)
         installed(shell, PACKAGE, hashes["base"])
         installed(shell, PROBE, hashes["probe"])
         require(uid == version(shell, 2))
+        print("UPGRADE snapshot", flush=True)
         before = snapshot(shell)
+        print("UPGRADE install-replace", flush=True)
         install("candidate", both, ("-r",))
         check_device(shell, both, session)
         require(uid == version(shell, 3))
         installed(shell, PROBE, hashes["probe"])
+        print("UPGRADE compare", flush=True)
         require(snapshot(shell) == before)
+        print("UPGRADE reopen", flush=True)
         for _ in range(2):
             verify_ui(ui)
             check_device(shell, both, session)
@@ -301,16 +312,22 @@ def main():
     require(tree != build.BASE_TREE)
     os.umask(0o077)
     ui = runpy.run_path(str(HERE.parent / "ci/storage-ui.py"))
+    print("UPGRADE adb-bind", flush=True)
     bind_ui(ui)
+    print("UPGRADE adb-preflight", flush=True)
     session = check_device(ui["shell"])
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work).resolve()
+        print("UPGRADE base", flush=True)
         build.build(build.BASE_TREE, 2, folder / "base.apk")
+        print("UPGRADE candidate", flush=True)
         build.build(tree, 3, folder / "candidate.apk")
         compile_probe(folder, build.tools())
+        print("UPGRADE test-sign", flush=True)
         pin, hashes = test_sign(folder, build.tools())
         for name in ("base", "candidate"):
             print(name, hashes[name])
+        print("UPGRADE adb-exercise", flush=True)
         exercise(ui, folder, hashes, pin, session)
         print("PASS", build.BASE, build.BASE_TREE, tree, PACKAGE, "2 -> 3", pin)
 

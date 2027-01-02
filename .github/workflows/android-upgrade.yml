@@ -206,6 +206,20 @@ jobs:
           import re
           import sys
 
+          sys.path.insert(0, "scripts/android")
+          from build import HINTS, TASKS
+
+          stages = set("""
+              adb-bind adb-preflight base candidate probe-javac probe-d8 probe-link probe-align
+              test-sign adb-exercise install-base install-probe seed snapshot install-replace compare reopen
+          """.split())
+          steps = set("""
+              materialize generate-sdks sdk-lock sdk-pub-offline build-runner app-pub-offline
+              flutter-assembleRelease locate-apk inspect-apk copy-apk exit timeout signal launch-error task=unidentified
+          """.split())
+          steps.update("task=" + name for name in TASKS)
+          steps.update("hint=" + name for name in HINTS)
+          phase = step = ""
           base = os.environ["BASE"]
           old, new = os.environ["BASE_TREE"], os.environ["CANDIDATE_TREE"]
           expected = f"PASS {base} {old} {new} eatland.client 2 -> 3 "
@@ -213,6 +227,15 @@ jobs:
           failure = "build or device preflight"
           for line in sys.stdin:
               line = line.rstrip()
+              if line.startswith("UPGRADE ") and line[8:] in stages:
+                  phase = line[8:]
+                  step = ""
+                  failure = phase
+                  print("Upgrade stage", phase, flush=True)
+              if phase in ("base", "candidate") and line.startswith("BUILD ") and line[6:] in steps:
+                  if line[6:] not in {"exit", "timeout", "signal", "launch-error"} and "=" not in line:
+                      step = line[6:]
+                  print("Build", phase, line[6:], flush=True)
               if milestones and re.fullmatch(re.escape(milestones[0]) + "[a-f0-9]{64}", line):
                   label = milestones.pop(0)
                   if label != expected:
@@ -227,7 +250,7 @@ jobs:
               }:
                   failure = frame[2] + " line " + frame[1]
           if milestones:
-              sys.exit("Upgrade did not finish at " + failure)
+              sys.exit(f"Upgrade did not finish at {phase} {step} ({failure})")
           PY
           # Never stream raw SDK, UI or instrumentation output into Actions.
           remaining=$(( UPGRADE_DEADLINE - $(date +%s) ))
