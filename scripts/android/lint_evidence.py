@@ -21,7 +21,7 @@ MODULES = {
 VERSION = "32.1.1"
 
 
-def observations(home, xml):
+def observations(home, xml, extra=()):
     pins = {}
     for component in ElementTree.fromstring(xml).findall(".//{*}component"):
         gav = tuple(component.attrib[k] for k in ("group", "name", "version"))
@@ -32,49 +32,50 @@ def observations(home, xml):
 
     cache = home / "caches/modules-2/files-2.1"
     budget = 512 * 1024 * 1024
-    for group, modules in MODULES.items():
-        for module in modules:
-            gav = (group, module, VERSION)
-            directory = cache.joinpath(*gav)
-            if directory.resolve() != directory or not directory.is_dir():
+    allowed = {(group, name, VERSION) for group, modules in MODULES.items() for name in modules}
+    allowed.add(("org.codehaus.groovy", "groovy-bom", "3.0.22"))
+    for gav in sorted(allowed.union(extra)):
+        group, module, version = gav
+        directory = cache.joinpath(*gav)
+        if directory.resolve() != directory or not directory.is_dir():
+            continue
+        for index, slot in enumerate(directory.iterdir()):
+            if index >= 12:
+                raise ValueError
+            if not re.fullmatch("[0-9a-f]{1,40}", slot.name) or slot.is_symlink() or not slot.is_dir():
                 continue
-            for index, slot in enumerate(directory.iterdir()):
-                if index >= 12:
-                    raise ValueError
-                if not re.fullmatch("[0-9a-f]{1,40}", slot.name) or slot.is_symlink() or not slot.is_dir():
+            for ext in ("pom", "module", "jar"):
+                name = f"{module}-{version}.{ext}"
+                path = slot / name
+                try:
+                    info = path.lstat()
+                except FileNotFoundError:
                     continue
-                for ext in ("pom", "module", "jar"):
-                    name = f"{module}-{VERSION}.{ext}"
-                    path = slot / name
-                    try:
-                        info = path.lstat()
-                    except FileNotFoundError:
-                        continue
-                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                        continue
-                    budget -= info.st_size
-                    if not 0 < info.st_size <= 160 * 1024 * 1024 or budget < 0:
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    continue
+                budget -= info.st_size
+                if not 0 < info.st_size <= 160 * 1024 * 1024 or budget < 0:
+                    raise ValueError
+                # SHA-1 is only the Gradle cache address, never a trust decision.
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(fd, "rb") as stream:
+                    if os.fstat(fd) != info:
                         raise ValueError
-                    # SHA-1 is only the Gradle cache address, never a trust decision.
-                    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                    with os.fdopen(fd, "rb") as stream:
-                        if os.fstat(fd) != info:
+                    address, content = hashlib.sha1(), hashlib.sha256()
+                    remaining = info.st_size
+                    while remaining:
+                        block = stream.read(min(remaining, 1024 * 1024))
+                        if not block:
                             raise ValueError
-                        address, content = hashlib.sha1(), hashlib.sha256()
-                        remaining = info.st_size
-                        while remaining:
-                            block = stream.read(min(remaining, 1024 * 1024))
-                            if not block:
-                                raise ValueError
-                            address.update(block)
-                            content.update(block)
-                            remaining -= len(block)
-                        if stream.read(1) or address.hexdigest().lstrip("0") != slot.name.lstrip("0"):
-                            raise ValueError
-                        digest = content.hexdigest()
-                    expected = pins.get((gav, name), set())
-                    if digest not in expected:
-                        yield ("CONFLICT" if expected else "UNPINNED", ":".join(gav), name, digest)
+                        address.update(block)
+                        content.update(block)
+                        remaining -= len(block)
+                    if stream.read(1) or address.hexdigest().lstrip("0") != slot.name.lstrip("0"):
+                        raise ValueError
+                    digest = content.hexdigest()
+                expected = pins.get((gav, name), set())
+                if digest not in expected:
+                    yield ("CONFLICT" if expected else "UNPINNED", ":".join(gav), name, digest)
 
 
 def report(tree):
@@ -84,7 +85,9 @@ def report(tree):
         raise ValueError
     xml = subprocess.check_output(["git", "--no-replace-objects", "cat-file", "blob",
                                    tree + ":" + METADATA], stderr=subprocess.DEVNULL, timeout=10)
-    rows = sorted(set(observations(home, xml)))
+    from lint_policy import GAV, extended
+    xml = extended(xml)
+    rows = sorted(set(observations(home, xml, GAV.values())))
     print("Lint cache observations only; no trust granted. Metadata SHA256", hashlib.sha256(xml).hexdigest())
     for row in rows[:64]:
         print("LINT_REVIEW", *row)

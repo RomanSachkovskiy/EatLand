@@ -19,6 +19,7 @@ def module(name):
 
 with patch.dict(sys.modules):
     sys.modules["release"] = module("release")
+    sys.modules["lint_policy"] = module("lint_policy")
     sys.modules["build"] = module("build")
     upgrade = module("upgrade")
 
@@ -243,3 +244,116 @@ class LintEvidence(unittest.TestCase):
         self.path.write_bytes(b"changed")
         with self.assertRaises(ValueError):
             list(observe(self.home, "<root/>"))
+
+
+class LintPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.policy = upgrade.build.lint_policy
+        self.original = (ANDROID.parents[1] / self.policy.METADATA).read_bytes()
+        self.policy.preflight.cache_clear()
+        self.addCleanup(self.policy.preflight.cache_clear)
+
+    def test_exact_extension_and_no_repin(self):
+        from xml.etree import ElementTree
+
+        def pins(xml):
+            return {(c.get("group"), c.get("name"), c.get("version"), a.get("name"), h.get("value"))
+                    for c in ElementTree.fromstring(xml).findall(".//{*}component")
+                    for a in c.findall("{*}artifact") for h in a.findall("{*}sha256")}
+
+        policy = self.policy
+        result = policy.extended(self.original)
+        old, new = pins(self.original), pins(result)
+        expected = {(group, name, policy.VERSION, f"{name}-{policy.VERSION}.{ext}", digest)
+                    for name, (group, pom, jar) in policy.INPUTS.items()
+                    for ext, digest in (("pom", pom), ("jar", jar))}
+        self.assertEqual(len(expected), 18)
+        self.assertEqual(len(new - old), 17)
+        self.assertEqual(new, old | expected)
+        self.assertNotIn(b"groovy", result)
+        for invalid in (self.original + b" ", result):
+            with self.assertRaises(ValueError):
+                policy.extended(invalid)
+
+    def test_no_write_on_failure_and_recheck_after_build(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            path = root / self.policy.METADATA
+            path.parent.mkdir(parents=True)
+            path.write_bytes(self.original)
+            with patch.object(self.policy, "preflight", side_effect=ValueError):
+                with self.assertRaises(ValueError):
+                    self.policy.install(root)
+            self.assertEqual(path.read_bytes(), self.original)
+            with patch.object(self.policy, "preflight", return_value=True):
+                self.policy.install(root)
+            upgrade.build.unchanged({path: self.policy.EFFECTIVE})
+            path.write_bytes(self.original)
+            with self.assertRaises(ValueError):
+                upgrade.build.unchanged({path: self.policy.EFFECTIVE})
+
+    def test_closed_pom_graph(self):
+        raw = (b'<project xmlns="http://maven.apache.org/POM/4.0.0"><groupId>com.android.tools</groupId>'
+               b'<artifactId>play-sdk-proto</artifactId><version>32.1.1</version><dependencies><dependency>'
+               b'<groupId>com.google.protobuf</groupId><artifactId>protobuf-java</artifactId>'
+               b'<version>3.25.5</version><scope>runtime</scope></dependency></dependencies></project>')
+        self.policy.check_pom("play-sdk-proto", raw)
+        for value in (b"3.25.5", b"32.1.1", b"runtime", b"protobuf-java", b"com.google.protobuf"):
+            with self.assertRaises(ValueError):
+                self.policy.check_pom("play-sdk-proto", raw.replace(value, b"other"))
+        seen, pending = set(), ["lint-gradle"]
+        while pending:
+            name = pending.pop()
+            if name not in seen:
+                seen.add(name)
+                for group in self.policy.EDGES.get(name, ()):
+                    pending.extend(group.split())
+        self.assertEqual(seen, set(self.policy.GAV))
+
+    def test_redirect_missing_checksum_and_foreign_host_rejected(self):
+        policy = self.policy
+        with patch.object(policy.http.client, "HTTPSConnection") as client:
+            response = client.return_value.getresponse.return_value.__enter__.return_value
+            for status, suffix in ((302, ""), (404, ".sha256"), (500, ".sha512")):
+                response.status = status
+                with self.assertRaises(ValueError):
+                    policy.fetch("lint", "jar", suffix, bytes)
+            self.assertEqual(client.call_args.args, ("dl.google.com",))
+            self.assertEqual(client.return_value.request.call_args.args, (
+                "GET", "/dl/android/maven2/com/android/tools/lint/lint/32.1.1/lint-32.1.1.jar.sha512"))
+            client.reset_mock()
+            with self.assertRaises(ValueError):
+                policy.fetch("../foreign", "jar", "", bytes)
+            client.assert_not_called()
+
+    def test_mismatch_and_non_mandatory_sidecars(self):
+        policy = self.policy
+        raw = b"synthetic"
+        digest = hashlib.sha256(raw).hexdigest()
+
+        def read(name, ext, suffix, consume):
+            if suffix not in ("", ".sha256", fault):
+                return False
+            consume(b"bad" if suffix == fault else digest.encode() if suffix else raw)
+            return True
+
+        with patch.dict(policy.INPUTS, {"lint": ("com.android.tools.lint", "unused", digest)}), \
+                patch.object(policy, "fetch", side_effect=read):
+            for fault in ("", ".sha256", ".sha512", ".md5", ".sha1"):
+                with self.assertRaises(ValueError):
+                    policy.verify_file("lint", "jar")
+            fault = None
+            policy.verify_file("lint", "jar")
+
+    def test_evidence_for_external_edge_does_not_pin_it(self):
+        evidence = module("lint_evidence")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            raw = b"synthetic"
+            gav = self.policy.GAV["groovy"]
+            slot = root.joinpath("caches/modules-2/files-2.1", *gav, hashlib.sha1(raw).hexdigest())
+            slot.mkdir(parents=True)
+            (slot / "groovy-3.0.22.pom").write_bytes(raw)
+            rows = list(evidence.observations(root, self.policy.extended(self.original), self.policy.GAV.values()))
+            self.assertEqual(rows, [("UNPINNED", ":".join(gav), "groovy-3.0.22.pom",
+                                     hashlib.sha256(raw).hexdigest())])

@@ -1,5 +1,6 @@
 """Materialize only the requested Git tree and build one unsigned universal release."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 
+import lint_policy
 import release
 
 BASE = "58495b7b2bde64e96c29a364e39489e2ec976804"
@@ -37,6 +39,7 @@ def git(*args):
 
 def materialize(tree, root):
     release.require(git("cat-file", "-t", tree) == b"tree\n")
+    protected = {}
     for entry in git("ls-tree", "-r", "-z", tree).split(b"\0")[:-1]:
         detail, name = entry.split(b"\t", 1)
         mode, kind, oid = detail.split()
@@ -44,9 +47,31 @@ def materialize(tree, root):
         release.require(kind == b"blob" and mode in (b"100644", b"100755"))
         release.require(path.resolve().is_relative_to(root) and ".git" not in path.parts)
         path.parent.mkdir(parents=True, exist_ok=True)
+        content = git("cat-file", "blob", oid)
         with path.open("xb") as file:
-            file.write(git("cat-file", "blob", oid))
+            file.write(content)
         path.chmod(0o755 if mode == b"100755" else 0o644)
+        if name.startswith((b"apps/eatland/", b"scripts/locks/")):
+            protected[path] = hashlib.sha256(content).hexdigest()
+    unchanged(protected)
+    return protected
+
+
+def check_original(tree, root):
+    # Pre-warm only. No overlay is permitted during classpath resolution.
+    protected = {}
+    for entry in git("ls-tree", "-r", "-z", tree, "--", "apps/eatland", "scripts/locks").split(b"\0")[:-1]:
+        detail, name = entry.split(b"\t", 1)
+        blob = git("cat-file", "blob", detail.split()[2])
+        protected[root / name.decode()] = hashlib.sha256(blob).hexdigest()
+    release.require(protected[root / lint_policy.METADATA] == lint_policy.ORIGINAL)
+    unchanged(protected)
+
+
+def unchanged(protected):
+    for path, digest in protected.items():
+        release.require(path.is_file() and path.resolve() == path and path.stat().st_nlink == 1
+                        and release.digest(path) == digest)
 
 
 # Emit only literals. Never interpolate tool output, paths, or exception messages.
@@ -123,7 +148,13 @@ def build(tree, code, output):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work).resolve()
         print("BUILD materialize", flush=True)
-        materialize(tree, root)
+        protected = materialize(tree, root)
+        metadata = root / lint_policy.METADATA
+        release.require(protected[metadata] == lint_policy.ORIGINAL)
+        print("BUILD lint-preflight", flush=True)
+        lint_policy.install(root)
+        protected[metadata] = lint_policy.EFFECTIVE
+        unchanged(protected)
         sdk = root / "packages/sdk-dart"
         app = root / "apps/eatland"
 
@@ -133,8 +164,15 @@ def build(tree, code, output):
         run(sdk, "sdk-pub-offline", "dart", "pub", "get", "--enforce-lockfile", "--offline")
         run(sdk, "build-runner", "dart", "run", "build_runner", "build")
         run(app, "app-pub-offline", "flutter", "pub", "get", "--enforce-lockfile", "--offline")
-        run(app, "flutter-assembleRelease", "flutter", "build", "apk", "--release", "--no-pub",
-            f"--build-number={code}", "--dart-define=EATLAND_API_ORIGIN=")
+        generated_lock = sdk / "pubspec.lock"
+        protected[generated_lock] = protected[root / "scripts/locks/sdk-dart.pubspec.lock"]
+        unchanged(protected)
+        try:
+            run(app, "flutter-assembleRelease", "flutter", "build", "apk", "--release", "--no-pub",
+                f"--build-number={code}", "--dart-define=EATLAND_API_ORIGIN=")
+        finally:
+            unchanged(protected)
+            release.require(git("cat-file", "-t", tree) == b"tree\n")
         print("BUILD locate-apk", flush=True)
         outputs = app / "build/app/outputs"
         # AGP and Flutter can expose the same universal output at two paths.
