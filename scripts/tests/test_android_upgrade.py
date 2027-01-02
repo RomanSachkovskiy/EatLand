@@ -205,3 +205,41 @@ class BuildDiagnostics(unittest.TestCase):
             self.assertEqual(child.call_args.kwargs["stdout"], subprocess.PIPE)
             self.assertEqual(child.call_args.kwargs["stderr"], subprocess.STDOUT)
             self.assertEqual(stream.getvalue(), f"BUILD generate-sdks\nBUILD {label}\n")
+
+
+class LintEvidence(unittest.TestCase):
+    def setUp(self):
+        self.evidence = module("lint_evidence")
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name).resolve()
+        self.directory = (self.home / "caches/modules-2/files-2.1/com.android.tools.lint"
+                          / "lint-gradle/32.1.1")
+        self.data = b"synthetic\n::error::not-a-command"
+        slot = self.directory / hashlib.sha1(self.data).hexdigest()
+        slot.mkdir(parents=True)
+        self.path = slot / "lint-gradle-32.1.1.pom"
+        self.path.write_bytes(self.data)
+
+    def test_observation_never_grants_trust(self):
+        sha = hashlib.sha256(self.data).hexdigest()
+        key = ("com.android.tools.lint:lint-gradle:32.1.1", self.path.name, sha)
+        metadata = ('<root><component group="com.android.tools.lint" name="lint-gradle" version="32.1.1">'
+                    '<artifact name="lint-gradle-32.1.1.pom"><sha256 value="{}"/>'
+                    '</artifact></component></root>')
+        observe = self.evidence.observations
+        self.assertEqual(list(observe(self.home, "<root/>")), [("UNPINNED", *key)])
+        self.assertEqual(list(observe(self.home, metadata.format("0" * 64))), [("CONFLICT", *key)])
+        self.assertEqual(list(observe(self.home, metadata.format(sha))), [])
+        self.assertEqual(self.path.read_bytes(), self.data)
+
+    def test_unrelated_files_links_and_false_cache_address(self):
+        observe = self.evidence.observations
+        self.path.rename(self.home / "unrelated")
+        self.path.symlink_to(self.home / "unrelated")
+        self.path.with_name("unexpected.jar").write_bytes(self.data)
+        self.assertEqual(list(observe(self.home, "<root/>")), [])
+        self.path.unlink()
+        self.path.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            list(observe(self.home, "<root/>"))

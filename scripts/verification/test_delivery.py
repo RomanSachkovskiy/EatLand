@@ -82,7 +82,8 @@ class DeliveryTests(unittest.TestCase):
         for mode in ("failure", "cancel"):
             ready = self.root / mode
             done = self.root / (mode + "-done")
-            child = ["bash", "-c", 'trap \'touch "$2"; exit 1\' TERM; touch "$1"; sleep 30',
+            # Start the sleeper before signalling readiness. Bash interrupts wait for TERM.
+            child = ["bash", "-c", 'trap \'touch "$2"; exit 1\' TERM; sleep 30 & touch "$1"; wait "$!"',
                      "test", str(ready), str(done)]
             commands = [child]
             if mode == "failure":
